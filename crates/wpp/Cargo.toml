@@ -10,7 +10,6 @@ license.workspace = true
 wpp-macros.workspace = true
 
 [features]
-default = ["user_mode"]
+default = []
 kernel_mode = ["wpp-macros/kernel_mode"]
-user_mode = ["wpp-macros/user_mode"]
 ifr = ["wpp-macros/ifr"]

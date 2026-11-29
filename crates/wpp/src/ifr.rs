@@ -103,7 +103,7 @@ impl WPP_TRACE_CONTROL_BLOCK {
     }
 }
 
-#[cfg(feature = "user_mode")]
+#[cfg(not(feature = "kernel_mode"))]
 #[repr(C)]
 pub struct WPP_TRACE_CONTROL_BLOCK {
     pub Next: *const WPP_TRACE_CONTROL_BLOCK,
@@ -120,7 +120,7 @@ pub struct WPP_TRACE_CONTROL_BLOCK {
     pub AutoLogAttachToMiniDump: u16,
 }
 
-#[cfg(feature = "user_mode")]
+#[cfg(not(feature = "kernel_mode"))]
 impl WPP_TRACE_CONTROL_BLOCK {
     #[doc(hidden)]
     pub const fn new(flags_len: u8) -> Self {
@@ -153,7 +153,7 @@ static mut WPP_DRIVER_OBJ: *mut core::ffi::c_void = ptr::null_mut();
 // -- FFI ---------------------------------------------------------------------
 
 #[cfg_attr(
-    all(feature = "ifr", feature = "user_mode"),
+    all(feature = "ifr", not(feature = "kernel_mode")),
     link(name = "WppRecorderUM", kind = "dylib")
 )]
 unsafe extern "C" {
@@ -166,7 +166,7 @@ unsafe extern "C" {
     #[cfg(feature = "kernel_mode")]
     pub fn WppAutoLogStop(WppCb: *mut WPP_PROJECT_CONTROL_BLOCK, DrvObj: *mut core::ffi::c_void);
 
-    #[cfg(feature = "user_mode")]
+    #[cfg(not(feature = "kernel_mode"))]
     pub fn WppAutoLogStop(WppCb: *mut WPP_PROJECT_CONTROL_BLOCK);
     
     #[doc(hidden)]
@@ -261,7 +261,7 @@ pub unsafe fn stop_ifr(
             {
                 WppAutoLogStop(cb, WPP_DRIVER_OBJ);
             }
-            #[cfg(feature = "user_mode")]
+            #[cfg(not(feature = "kernel_mode"))]
             {
                 WppAutoLogStop(cb);
             }

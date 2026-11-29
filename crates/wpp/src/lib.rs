@@ -5,14 +5,9 @@
 //!
 //! Provides the runtime types and ETW bindings needed by the code generated
 //! by `wpp_control_guids!` and `trace!` macros.
+//! Uses user-mode APIs unless the `kernel_mode` feature is enabled.
 
 #![no_std]
-
-#[cfg(all(feature = "kernel_mode", feature = "user_mode"))]
-compile_error!("wpp: `kernel_mode` and `user_mode` are mutually exclusive");
-
-#[cfg(not(any(feature = "kernel_mode", feature = "user_mode")))]
-compile_error!("wpp: enable exactly one of `kernel_mode` or `user_mode`");
 
 extern crate alloc;
 
