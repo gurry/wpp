@@ -172,7 +172,9 @@ fn generate_for_module(parsed: TraceImplInput, module_key: &str, line: usize) ->
     let event_id = compute_event_id(format_string);
     let event_id_lit = event_id;
 
-    let annotation_lines = build_tmf_annotation_header(provider_name, decode_guid_str);
+    let source_file = source_file_name(module_key);
+    let annotation_lines =
+        build_tmf_annotation_header(provider_name, decode_guid_str, source_file);
     let annotation_strings: Vec<TokenStream> =
         annotation_lines.iter().map(|s| quote!(#s)).collect();
 
@@ -531,12 +533,12 @@ fn parse_format(fmt: &str) -> Result<Vec<String>> {
 /// Builds the ordered list of strings that make up a wppv1 `TMF:` annotation.
 ///
 /// Each returned string becomes one line inside the PDB `S_ANNOTATION` record.
-fn build_tmf_annotation_header(provider_name: &str, guid: &str) -> Vec<String> {
+fn build_tmf_annotation_header(provider_name: &str, guid: &str, source_file: &str) -> Vec<String> {
     let mut lines = Vec::new();
     lines.push("TMF:".to_string());
     lines.push(format!(
-        "{} {} // SRC={}.rs MJ= MN=",
-        guid, provider_name, provider_name
+        "{} {} // SRC={} MJ= MN=",
+        guid, provider_name, source_file
     ));
 
     lines
@@ -594,11 +596,15 @@ fn call_site_from_span(span: proc_macro2::Span) -> (String, usize) {
     (raw.file().replace('\\', "/"), raw.line())
 }
 
+fn source_file_name(module_key: &str) -> &str {
+    module_key.rsplit('/').next().unwrap_or(module_key)
+}
+
 /// Formats `<file_ext><line>` for the `#typev` record, matching `wppfmt`'s
 /// `ProcessFileLineInfo` convention (basename with last `.` replaced by `_`,
 /// followed immediately by the 1-based line number).
 fn format_typev_name(module_key: &str, line: usize) -> String {
-    let file_name = module_key.rsplit('/').next().unwrap_or(module_key);
+    let file_name = source_file_name(module_key);
     match file_name.rsplit_once('.') {
         Some((stem, ext)) => format!("{stem}_{ext}{line}"),
         None => format!("{file_name}{line}"),
@@ -703,6 +709,8 @@ mod tests {
         let no_args_out = generate_for_module(no_args, "src/device.rs", 42)
             .unwrap()
             .to_string();
+        assert!(no_args_out.contains("App // SRC=device.rs MJ= MN="));
+        assert!(!no_args_out.contains("SRC=App.rs"));
         assert!(no_args_out.contains("#typev device_rs42 "));
         assert!(!no_args_out.contains("#typev App_"));
 
@@ -720,6 +728,7 @@ mod tests {
         let with_args_out = generate_for_module(with_args, "src/device.rs", 99)
             .unwrap()
             .to_string();
+        assert!(with_args_out.contains("App // SRC=device.rs MJ= MN="));
         assert!(with_args_out.contains("event_format_line (\"device_rs99\""));
     }
 
