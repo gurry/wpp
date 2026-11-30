@@ -134,13 +134,13 @@ mod tests {
     #[test]
     fn event_format_line_contains_schema_id() {
         const LINE: AnnotationString<128> = AnnotationString::event_format_line(
-            "Provider",
+            "main_rs42",
             12345,
             &["%0value=%10", "!ld!", "\" //   LEVEL=INFO"],
         );
         assert_eq!(
             LINE.as_str(),
-            "#typev Provider_12345 12345 \"%0value=%10!ld!\" //   LEVEL=INFO"
+            "#typev main_rs42 12345 \"%0value=%10!ld!\" //   LEVEL=INFO"
         );
     }
 }
@@ -205,7 +205,7 @@ impl<const CAPACITY: usize> AnnotationString<CAPACITY> {
 
     #[doc(hidden)]
     pub const fn event_format_line(
-        provider_name: &str,
+        typev_name: &str,
         event_id: u16,
         format_parts: &[&str],
     ) -> Self {
@@ -215,9 +215,7 @@ impl<const CAPACITY: usize> AnnotationString<CAPACITY> {
         };
 
         result.push_str("#typev ");
-        result.push_str(provider_name);
-        result.push_byte(b'_');
-        result.push_u16(event_id);
+        result.push_str(typev_name);
         result.push_byte(b' ');
         result.push_u16(event_id);
         result.push_str(" \"");

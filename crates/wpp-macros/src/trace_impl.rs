@@ -121,11 +121,11 @@ fn parse_path_tokens(input: ParseStream) -> Result<TokenStream> {
 
 pub fn generate(input: TokenStream) -> Result<TokenStream> {
     let parsed: TraceImplInput = syn::parse2(input)?;
-    let module_key = module_key_from_span(parsed.format_span);
-    generate_for_module(parsed, &module_key)
+    let (module_key, line) = call_site_from_span(parsed.format_span);
+    generate_for_module(parsed, &module_key, line)
 }
 
-fn generate_for_module(parsed: TraceImplInput, module_key: &str) -> Result<TokenStream> {
+fn generate_for_module(parsed: TraceImplInput, module_key: &str, line: usize) -> Result<TokenStream> {
     let provider_mod = &parsed.provider_mod;
     let ifr_state = &parsed.ifr_state;
     let provider_name = &parsed.provider_name;
@@ -181,9 +181,10 @@ fn generate_for_module(parsed: TraceImplInput, module_key: &str) -> Result<Token
     } else {
         format!(" FLAGS={}", keyword_ident)
     };
+    let typev_name = format_typev_name(module_key, line);
     let typev_prefix = format!(
-        "#typev {}_{} {} \"{}",
-        provider_name, event_id, event_id, format_segments[0]
+        "#typev {} {} \"{}",
+        typev_name, event_id, format_segments[0]
     );
     let typev_suffix = format!(
         "\" //   LEVEL={}{}",
@@ -241,7 +242,7 @@ fn generate_for_module(parsed: TraceImplInput, module_key: &str) -> Result<Token
 
                         const FORMAT_LINE: ::wpp::field::AnnotationString<512> =
                             ::wpp::field::AnnotationString::event_format_line(
-                                #provider_name,
+                                #typev_name,
                                 Self::EVENT_ID,
                                 &[#(#format_parts),*],
                             );
@@ -584,13 +585,24 @@ struct ModuleGuid {
 /// in is used as the key. Path separators are normalised so the key is stable
 /// regardless of host OS conventions. Every trace statement in the same file
 /// yields the same key — and therefore the same module decode GUID.
-fn module_key_from_span(span: proc_macro2::Span) -> String {
+fn call_site_from_span(span: proc_macro2::Span) -> (String, usize) {
     // `Span::unwrap()` yields the underlying `proc_macro::Span`, whose stable
-    // `file()` accessor returns the source path. This is only ever called from
-    // within real proc-macro expansion (never unit tests), where `unwrap()` is
-    // valid.
-    let file = span.unwrap().file();
-    file.replace('\\', "/")
+    // `file()` and `line()` accessors return the source path and 1-based line
+    // number. This is only ever called from within real proc-macro expansion
+    // (never unit tests), where `unwrap()` is valid.
+    let raw = span.unwrap();
+    (raw.file().replace('\\', "/"), raw.line())
+}
+
+/// Formats `<file_ext><line>` for the `#typev` record, matching `wppfmt`'s
+/// `ProcessFileLineInfo` convention (basename with last `.` replaced by `_`,
+/// followed immediately by the 1-based line number).
+fn format_typev_name(module_key: &str, line: usize) -> String {
+    let file_name = module_key.rsplit('/').next().unwrap_or(module_key);
+    match file_name.rsplit_once('.') {
+        Some((stem, ext)) => format!("{stem}_{ext}{line}"),
+        None => format!("{file_name}{line}"),
+    }
 }
 
 /// Computes a deterministic v4-shaped decode GUID from a module key.
@@ -659,13 +671,56 @@ mod tests {
                 @fmt #message
             })
             .unwrap();
-            let output = generate_for_module(parsed, "src/lib.rs").unwrap();
+            let output = generate_for_module(parsed, "src/lib.rs", 10).unwrap();
             let _: syn::Expr = syn::parse2(output.clone()).unwrap();
             let output = output.to_string();
             assert_eq!(output.contains("__wpp_ifr"), cfg!(feature = "ifr"));
             assert_eq!(output.contains("WppAutoLogTrace"), cfg!(feature = "ifr"));
             assert!(output.contains(":: wpp :: etw :: write"));
         }
+    }
+
+    #[test]
+    fn format_typev_name_matches_tracepdb_convention() {
+        assert_eq!(format_typev_name("src/main.rs", 84), "main_rs84");
+        assert_eq!(format_typev_name("src/foo.bar.rs", 12), "foo.bar_rs12");
+        assert_eq!(format_typev_name("src/Makefile", 5), "Makefile5");
+    }
+
+    #[test]
+    fn typev_annotation_uses_source_file_and_line() {
+        let no_args = syn::parse2(quote! {
+            @provider_mod crate::App,
+            @ifr_state crate::__wpp_ifr::STATE,
+            @provider_name "App",
+            @guid "cb94defb-592a-4509-8f2e-54f204929669",
+            @level 4,
+            @level_name INFO,
+            @keyword GENERAL,
+            @fmt "no fields"
+        })
+        .unwrap();
+        let no_args_out = generate_for_module(no_args, "src/device.rs", 42)
+            .unwrap()
+            .to_string();
+        assert!(no_args_out.contains("#typev device_rs42 "));
+        assert!(!no_args_out.contains("#typev App_"));
+
+        let with_args = syn::parse2(quote! {
+            @provider_mod crate::App,
+            @ifr_state crate::__wpp_ifr::STATE,
+            @provider_name "App",
+            @guid "cb94defb-592a-4509-8f2e-54f204929669",
+            @level 4,
+            @level_name INFO,
+            @keyword GENERAL,
+            @fmt "value {}", 42u32
+        })
+        .unwrap();
+        let with_args_out = generate_for_module(with_args, "src/device.rs", 99)
+            .unwrap()
+            .to_string();
+        assert!(with_args_out.contains("event_format_line (\"device_rs99\""));
     }
 
     #[test]
