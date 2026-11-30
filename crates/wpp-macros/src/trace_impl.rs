@@ -7,7 +7,7 @@
 //! `TMF:` annotation into the PDB via `codeview_annotation`.
 
 use proc_macro2::TokenStream;
-use quote::{format_ident, quote};
+use quote::{format_ident, quote, quote_spanned};
 use syn::{
     Expr,
     Ident,
@@ -133,6 +133,7 @@ fn generate_for_module(parsed: TraceImplInput, module_key: &str) -> Result<Token
     let level_expr = &parsed.level_expr;
     let keyword_ident = &parsed.keyword_ident;
     let format_string = &parsed.format_string;
+    let format_span = parsed.format_span;
     let args = &parsed.args;
     let field_count = args.len();
 
@@ -222,7 +223,7 @@ fn generate_for_module(parsed: TraceImplInput, module_key: &str) -> Result<Token
     format_parts.push(quote!(#typev_suffix));
 
     let annotation_call = if field_count > 0 {
-        quote! {
+        quote_spanned! { format_span =>
             {
                 fn __wpp_emit_annotation<#(#type_names: ::wpp::WppField),*>(
                     #(#param_names: &#type_names),*
@@ -276,7 +277,7 @@ fn generate_for_module(parsed: TraceImplInput, module_key: &str) -> Result<Token
         }
     } else {
         let typev_line = format!("{}{}", typev_prefix, typev_suffix);
-        quote! {
+        quote_spanned! { format_span =>
             {
                 struct Args;
 
@@ -294,7 +295,7 @@ fn generate_for_module(parsed: TraceImplInput, module_key: &str) -> Result<Token
     let data_descriptors: Vec<TokenStream> = bytes_names
         .iter()
         .map(|b| {
-            quote! {
+            quote_spanned! { format_span =>
                 ::wpp::etw::EVENT_DATA_DESCRIPTOR {
                     Ptr: #b.as_ptr() as usize,
                     Size: #b.len() as u32,
@@ -308,7 +309,7 @@ fn generate_for_module(parsed: TraceImplInput, module_key: &str) -> Result<Token
     let ifr_arg_pairs: Vec<TokenStream> = bytes_names
         .iter()
         .map(|b| {
-            quote! { #b.as_ptr() as *const ::core::ffi::c_void, #b.len(), }
+            quote_spanned! { format_span => #b.as_ptr() as *const ::core::ffi::c_void, #b.len(), }
         })
         .collect();
 
@@ -317,13 +318,13 @@ fn generate_for_module(parsed: TraceImplInput, module_key: &str) -> Result<Token
     // `EVENT_DATA_DESCRIPTOR` of type `RESERVED1` (a.k.a. the decode-GUID
     // descriptor), so the kernel stamps `EventHeader.ProviderId` with it and the
     // trace decoder looks up the module's TMF under this same GUID.
-    let decode_guid_const = quote! {
+    let decode_guid_const = quote_spanned! { format_span =>
         const __WPP_DECODE_GUID: ::wpp::GUID = ::wpp::GUID {
             data1: #dg1, data2: #dg2, data3: #dg3, data4: [#(#dg4_tokens),*],
         };
     };
     // Leading decode-GUID descriptor (Type = EVENT_DATA_DESCRIPTOR_TYPE_RESERVED1).
-    let decode_descriptor = quote! {
+    let decode_descriptor = quote_spanned! { format_span =>
         ::wpp::etw::EVENT_DATA_DESCRIPTOR {
             Ptr: &__WPP_DECODE_GUID as *const ::wpp::GUID as usize,
             Size: ::core::mem::size_of::<::wpp::GUID>() as u32,
@@ -334,12 +335,12 @@ fn generate_for_module(parsed: TraceImplInput, module_key: &str) -> Result<Token
     let total_desc_count = (field_count + 1) as u32;
 
     let ifr_event_id = if field_count > 0 {
-        quote!(__wpp_event_id)
+        quote_spanned!(format_span => __wpp_event_id)
     } else {
-        quote!(#event_id_lit)
+        quote_spanned!(format_span => #event_id_lit)
     };
     let ifr_trace = if cfg!(feature = "ifr") {
-        quote! {
+        quote_spanned! { format_span =>
             // IFR: gated by IFR state auto_log_context (always records when IFR is initialized)
             {
                 let __wpp_auto_ctx = #ifr_state.auto_log_context();
@@ -367,7 +368,7 @@ fn generate_for_module(parsed: TraceImplInput, module_key: &str) -> Result<Token
     };
 
     let output = if field_count > 0 {
-        quote! {{
+        quote_spanned! { format_span => {
             #decode_guid_const
 
             // TODO: [P2] When ETW/IFR is disabled, we may want to skip the below work
@@ -403,7 +404,7 @@ fn generate_for_module(parsed: TraceImplInput, module_key: &str) -> Result<Token
             #ifr_trace
         }}
     } else {
-        quote! {{
+        quote_spanned! { format_span => {
             #annotation_call
             #decode_guid_const
 
@@ -411,7 +412,7 @@ fn generate_for_module(parsed: TraceImplInput, module_key: &str) -> Result<Token
             {
                 let __wpp_kw_val: u64 = #provider_mod::#keyword_ident;
                 if #provider_mod::STATE.is_enabled(#level_expr, __wpp_kw_val) {
-                    let __WPP_EVT_DESC = ::wpp::etw::EVENT_DESCRIPTOR {
+                    let __wpp_evt_desc = ::wpp::etw::EVENT_DESCRIPTOR {
                         Id: #event_id_lit, Version: 0, Channel: 0, Level: #level_expr,
                         Opcode: 0, Task: 0, Keyword: #provider_mod::#keyword_ident,
                     };
@@ -424,7 +425,7 @@ fn generate_for_module(parsed: TraceImplInput, module_key: &str) -> Result<Token
                     unsafe {
                         ::wpp::etw::write(
                             #provider_mod::STATE.reg_handle(),
-                            &__WPP_EVT_DESC,
+                            &__wpp_evt_desc,
                             1,
                             __wpp_data.as_ptr(),
                         );
