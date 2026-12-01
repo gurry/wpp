@@ -2,12 +2,7 @@
 // License: MIT OR Apache-2.0
 
 //! Proc macros for WPP software tracing.
-
-#[cfg(all(feature = "kernel_mode", feature = "user_mode"))]
-compile_error!("wpp-macros: `kernel_mode` and `user_mode` are mutually exclusive");
-
-#[cfg(not(any(feature = "kernel_mode", feature = "user_mode")))]
-compile_error!("wpp-macros: enable exactly one of `kernel_mode` or `user_mode`");
+//! Generates user-mode APIs unless the `kernel_mode` feature is enabled.
 
 mod control_guids;
 mod field;

@@ -627,7 +627,7 @@ fn generate_lifecycle_module(providers: &[ProviderDecl]) -> TokenStream {
             TokenStream::new(),
         )
     };
-    let app_init = if cfg!(feature = "user_mode") {
+    let app_init = if !cfg!(feature = "kernel_mode") {
         quote! {
             /// Initializes application tracing and, when enabled, IFR.
             ///
@@ -698,7 +698,7 @@ fn generate_lifecycle_module(providers: &[ProviderDecl]) -> TokenStream {
 /// - `init()` — starts application IFR in user mode
 /// - `cleanup()` — stops IFR tracing
 fn generate_ifr_module(providers: &[ProviderDecl]) -> TokenStream {
-    let app_init = if cfg!(feature = "user_mode") {
+    let app_init = if !cfg!(feature = "kernel_mode") {
         quote! {
             /// Initializes application IFR without a driver context.
             ///
@@ -1003,7 +1003,7 @@ mod tests {
             );
         }
         let app_init = functions.iter().find(|f| f.sig.ident == "init");
-        assert_eq!(app_init.is_some(), cfg!(feature = "user_mode"));
+        assert_eq!(app_init.is_some(), !cfg!(feature = "kernel_mode"));
         if let Some(app_init) = app_init {
             assert!(app_init.sig.inputs.is_empty());
             assert!(app_init.sig.unsafety.is_some());
@@ -1077,7 +1077,7 @@ mod tests {
         assert!(body.contains("init_raw (driver_object , registry_path)"));
         assert!(!body.contains("compare_exchange"));
         let app_init = functions.iter().find(|f| f.sig.ident == "init");
-        assert_eq!(app_init.is_some(), cfg!(feature = "user_mode"));
+        assert_eq!(app_init.is_some(), !cfg!(feature = "kernel_mode"));
         if let Some(app_init) = app_init {
             assert!(app_init.sig.inputs.is_empty());
             let body = &app_init.block;
