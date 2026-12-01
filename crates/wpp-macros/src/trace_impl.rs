@@ -7,7 +7,7 @@
 //! `TMF:` annotation into the PDB via `codeview_annotation`.
 
 use proc_macro2::TokenStream;
-use quote::{format_ident, quote};
+use quote::{format_ident, quote, quote_spanned};
 use syn::{
     Expr,
     Ident,
@@ -121,11 +121,11 @@ fn parse_path_tokens(input: ParseStream) -> Result<TokenStream> {
 
 pub fn generate(input: TokenStream) -> Result<TokenStream> {
     let parsed: TraceImplInput = syn::parse2(input)?;
-    let module_key = module_key_from_span(parsed.format_span);
-    generate_for_module(parsed, &module_key)
+    let (module_key, line) = call_site_from_span(parsed.format_span);
+    generate_for_module(parsed, &module_key, line)
 }
 
-fn generate_for_module(parsed: TraceImplInput, module_key: &str) -> Result<TokenStream> {
+fn generate_for_module(parsed: TraceImplInput, module_key: &str, line: usize) -> Result<TokenStream> {
     let provider_mod = &parsed.provider_mod;
     let ifr_state = &parsed.ifr_state;
     let provider_name = &parsed.provider_name;
@@ -133,6 +133,7 @@ fn generate_for_module(parsed: TraceImplInput, module_key: &str) -> Result<Token
     let level_expr = &parsed.level_expr;
     let keyword_ident = &parsed.keyword_ident;
     let format_string = &parsed.format_string;
+    let format_span = parsed.format_span;
     let args = &parsed.args;
     let field_count = args.len();
 
@@ -171,7 +172,9 @@ fn generate_for_module(parsed: TraceImplInput, module_key: &str) -> Result<Token
     let event_id = compute_event_id(format_string);
     let event_id_lit = event_id;
 
-    let annotation_lines = build_tmf_annotation_header(provider_name, decode_guid_str);
+    let source_file = source_file_name(module_key);
+    let annotation_lines =
+        build_tmf_annotation_header(provider_name, decode_guid_str, source_file);
     let annotation_strings: Vec<TokenStream> =
         annotation_lines.iter().map(|s| quote!(#s)).collect();
 
@@ -180,9 +183,10 @@ fn generate_for_module(parsed: TraceImplInput, module_key: &str) -> Result<Token
     } else {
         format!(" FLAGS={}", keyword_ident)
     };
+    let typev_name = format_typev_name(module_key, line);
     let typev_prefix = format!(
-        "#typev {}_{} {} \"{}",
-        provider_name, event_id, event_id, format_segments[0]
+        "#typev {} {} \"{}",
+        typev_name, event_id, format_segments[0]
     );
     let typev_suffix = format!(
         "\" //   LEVEL={}{}",
@@ -222,8 +226,9 @@ fn generate_for_module(parsed: TraceImplInput, module_key: &str) -> Result<Token
     format_parts.push(quote!(#typev_suffix));
 
     let annotation_call = if field_count > 0 {
-        quote! {
+        quote_spanned! { format_span =>
             {
+                #[inline(always)]
                 fn __wpp_emit_annotation<#(#type_names: ::wpp::WppField),*>(
                     #(#param_names: &#type_names),*
                 ) -> u16 {
@@ -240,7 +245,7 @@ fn generate_for_module(parsed: TraceImplInput, module_key: &str) -> Result<Token
 
                         const FORMAT_LINE: ::wpp::field::AnnotationString<512> =
                             ::wpp::field::AnnotationString::event_format_line(
-                                #provider_name,
+                                #typev_name,
                                 Self::EVENT_ID,
                                 &[#(#format_parts),*],
                             );
@@ -276,7 +281,7 @@ fn generate_for_module(parsed: TraceImplInput, module_key: &str) -> Result<Token
         }
     } else {
         let typev_line = format!("{}{}", typev_prefix, typev_suffix);
-        quote! {
+        quote_spanned! { format_span =>
             {
                 struct Args;
 
@@ -294,7 +299,7 @@ fn generate_for_module(parsed: TraceImplInput, module_key: &str) -> Result<Token
     let data_descriptors: Vec<TokenStream> = bytes_names
         .iter()
         .map(|b| {
-            quote! {
+            quote_spanned! { format_span =>
                 ::wpp::etw::EVENT_DATA_DESCRIPTOR {
                     Ptr: #b.as_ptr() as usize,
                     Size: #b.len() as u32,
@@ -308,7 +313,7 @@ fn generate_for_module(parsed: TraceImplInput, module_key: &str) -> Result<Token
     let ifr_arg_pairs: Vec<TokenStream> = bytes_names
         .iter()
         .map(|b| {
-            quote! { #b.as_ptr() as *const ::core::ffi::c_void, #b.len(), }
+            quote_spanned! { format_span => #b.as_ptr() as *const ::core::ffi::c_void, #b.len(), }
         })
         .collect();
 
@@ -317,13 +322,13 @@ fn generate_for_module(parsed: TraceImplInput, module_key: &str) -> Result<Token
     // `EVENT_DATA_DESCRIPTOR` of type `RESERVED1` (a.k.a. the decode-GUID
     // descriptor), so the kernel stamps `EventHeader.ProviderId` with it and the
     // trace decoder looks up the module's TMF under this same GUID.
-    let decode_guid_const = quote! {
+    let decode_guid_const = quote_spanned! { format_span =>
         const __WPP_DECODE_GUID: ::wpp::GUID = ::wpp::GUID {
             data1: #dg1, data2: #dg2, data3: #dg3, data4: [#(#dg4_tokens),*],
         };
     };
     // Leading decode-GUID descriptor (Type = EVENT_DATA_DESCRIPTOR_TYPE_RESERVED1).
-    let decode_descriptor = quote! {
+    let decode_descriptor = quote_spanned! { format_span =>
         ::wpp::etw::EVENT_DATA_DESCRIPTOR {
             Ptr: &__WPP_DECODE_GUID as *const ::wpp::GUID as usize,
             Size: ::core::mem::size_of::<::wpp::GUID>() as u32,
@@ -334,12 +339,12 @@ fn generate_for_module(parsed: TraceImplInput, module_key: &str) -> Result<Token
     let total_desc_count = (field_count + 1) as u32;
 
     let ifr_event_id = if field_count > 0 {
-        quote!(__wpp_event_id)
+        quote_spanned!(format_span => __wpp_event_id)
     } else {
-        quote!(#event_id_lit)
+        quote_spanned!(format_span => #event_id_lit)
     };
     let ifr_trace = if cfg!(feature = "ifr") {
-        quote! {
+        quote_spanned! { format_span =>
             // IFR: gated by IFR state auto_log_context (always records when IFR is initialized)
             {
                 let __wpp_auto_ctx = #ifr_state.auto_log_context();
@@ -367,7 +372,7 @@ fn generate_for_module(parsed: TraceImplInput, module_key: &str) -> Result<Token
     };
 
     let output = if field_count > 0 {
-        quote! {{
+        quote_spanned! { format_span => {
             #decode_guid_const
 
             // TODO: [P2] When ETW/IFR is disabled, we may want to skip the below work
@@ -403,7 +408,7 @@ fn generate_for_module(parsed: TraceImplInput, module_key: &str) -> Result<Token
             #ifr_trace
         }}
     } else {
-        quote! {{
+        quote_spanned! { format_span => {
             #annotation_call
             #decode_guid_const
 
@@ -411,7 +416,7 @@ fn generate_for_module(parsed: TraceImplInput, module_key: &str) -> Result<Token
             {
                 let __wpp_kw_val: u64 = #provider_mod::#keyword_ident;
                 if #provider_mod::STATE.is_enabled(#level_expr, __wpp_kw_val) {
-                    let __WPP_EVT_DESC = ::wpp::etw::EVENT_DESCRIPTOR {
+                    let __wpp_evt_desc = ::wpp::etw::EVENT_DESCRIPTOR {
                         Id: #event_id_lit, Version: 0, Channel: 0, Level: #level_expr,
                         Opcode: 0, Task: 0, Keyword: #provider_mod::#keyword_ident,
                     };
@@ -424,7 +429,7 @@ fn generate_for_module(parsed: TraceImplInput, module_key: &str) -> Result<Token
                     unsafe {
                         ::wpp::etw::write(
                             #provider_mod::STATE.reg_handle(),
-                            &__WPP_EVT_DESC,
+                            &__wpp_evt_desc,
                             1,
                             __wpp_data.as_ptr(),
                         );
@@ -529,12 +534,12 @@ fn parse_format(fmt: &str) -> Result<Vec<String>> {
 /// Builds the ordered list of strings that make up a wppv1 `TMF:` annotation.
 ///
 /// Each returned string becomes one line inside the PDB `S_ANNOTATION` record.
-fn build_tmf_annotation_header(provider_name: &str, guid: &str) -> Vec<String> {
+fn build_tmf_annotation_header(provider_name: &str, guid: &str, source_file: &str) -> Vec<String> {
     let mut lines = Vec::new();
     lines.push("TMF:".to_string());
     lines.push(format!(
-        "{} {} // SRC={}.rs MJ= MN=",
-        guid, provider_name, provider_name
+        "{} {} // SRC={} MJ= MN=",
+        guid, provider_name, source_file
     ));
 
     lines
@@ -583,13 +588,28 @@ struct ModuleGuid {
 /// in is used as the key. Path separators are normalised so the key is stable
 /// regardless of host OS conventions. Every trace statement in the same file
 /// yields the same key — and therefore the same module decode GUID.
-fn module_key_from_span(span: proc_macro2::Span) -> String {
+fn call_site_from_span(span: proc_macro2::Span) -> (String, usize) {
     // `Span::unwrap()` yields the underlying `proc_macro::Span`, whose stable
-    // `file()` accessor returns the source path. This is only ever called from
-    // within real proc-macro expansion (never unit tests), where `unwrap()` is
-    // valid.
-    let file = span.unwrap().file();
-    file.replace('\\', "/")
+    // `file()` and `line()` accessors return the source path and 1-based line
+    // number. This is only ever called from within real proc-macro expansion
+    // (never unit tests), where `unwrap()` is valid.
+    let raw = span.unwrap();
+    (raw.file().replace('\\', "/"), raw.line())
+}
+
+fn source_file_name(module_key: &str) -> &str {
+    module_key.rsplit('/').next().unwrap_or(module_key)
+}
+
+/// Formats `<file_ext><line>` for the `#typev` record, matching `wppfmt`'s
+/// `ProcessFileLineInfo` convention (basename with last `.` replaced by `_`,
+/// followed immediately by the 1-based line number).
+fn format_typev_name(module_key: &str, line: usize) -> String {
+    let file_name = source_file_name(module_key);
+    match file_name.rsplit_once('.') {
+        Some((stem, ext)) => format!("{stem}_{ext}{line}"),
+        None => format!("{file_name}{line}"),
+    }
 }
 
 /// Computes a deterministic v4-shaped decode GUID from a module key.
@@ -658,13 +678,60 @@ mod tests {
                 @fmt #message
             })
             .unwrap();
-            let output = generate_for_module(parsed, "src/lib.rs").unwrap();
+            let output = generate_for_module(parsed, "src/lib.rs", 10).unwrap();
             let _: syn::Expr = syn::parse2(output.clone()).unwrap();
             let output = output.to_string();
             assert_eq!(output.contains("__wpp_ifr"), cfg!(feature = "ifr"));
             assert_eq!(output.contains("WppAutoLogTrace"), cfg!(feature = "ifr"));
             assert!(output.contains(":: wpp :: etw :: write"));
         }
+    }
+
+    #[test]
+    fn format_typev_name_matches_tracepdb_convention() {
+        assert_eq!(format_typev_name("src/main.rs", 84), "main_rs84");
+        assert_eq!(format_typev_name("src/foo.bar.rs", 12), "foo.bar_rs12");
+        assert_eq!(format_typev_name("src/Makefile", 5), "Makefile5");
+    }
+
+    #[test]
+    fn typev_annotation_uses_source_file_and_line() {
+        let no_args = syn::parse2(quote! {
+            @provider_mod crate::App,
+            @ifr_state crate::__wpp_ifr::STATE,
+            @provider_name "App",
+            @guid "cb94defb-592a-4509-8f2e-54f204929669",
+            @level 4,
+            @level_name INFO,
+            @keyword GENERAL,
+            @fmt "no fields"
+        })
+        .unwrap();
+        let no_args_out = generate_for_module(no_args, "src/device.rs", 42)
+            .unwrap()
+            .to_string();
+        assert!(no_args_out.contains("App // SRC=device.rs MJ= MN="));
+        assert!(!no_args_out.contains("SRC=App.rs"));
+        assert!(no_args_out.contains("#typev device_rs42 "));
+        assert!(!no_args_out.contains("#typev App_"));
+
+        let with_args = syn::parse2(quote! {
+            @provider_mod crate::App,
+            @ifr_state crate::__wpp_ifr::STATE,
+            @provider_name "App",
+            @guid "cb94defb-592a-4509-8f2e-54f204929669",
+            @level 4,
+            @level_name INFO,
+            @keyword GENERAL,
+            @fmt "value {}", 42u32
+        })
+        .unwrap();
+        let with_args_out = generate_for_module(with_args, "src/device.rs", 99)
+            .unwrap()
+            .to_string();
+        assert!(with_args_out.contains("App // SRC=device.rs MJ= MN="));
+        assert!(with_args_out.contains("event_format_line (\"device_rs99\""));
+        assert!(with_args_out.contains("# [inline (always)] fn __wpp_emit_annotation"));
     }
 
     #[test]
