@@ -227,9 +227,22 @@ fn generate_for_module(parsed: TraceImplInput, module_key: &str, line: usize) ->
     let annotation_call = if field_count > 0 {
         quote_spanned! { format_span =>
             {
+                // Bind inferred field types into a zero-sized `PhantomData` in a dead
+                // branch so `#[inline(always)]` emits the `S_ANNOTATION` inside the
+                // caller's PDB procedure (for accurate `FUNC=`) without allocating
+                // per-argument stack slots in debug builds.
+                let __wpp_tag = core::marker::PhantomData;
+                if false {
+                    fn __wpp_bind<#(#type_names),*>(
+                        _: &core::marker::PhantomData<(#(#type_names,)*)>,
+                        #(_: &#type_names),*
+                    ) {}
+                    __wpp_bind(&__wpp_tag, #(&#param_names),*);
+                }
+
                 #[inline(always)]
                 fn __wpp_emit_annotation<#(#type_names: ::wpp::WppField),*>(
-                    #(#param_names: &#type_names),*
+                    _: core::marker::PhantomData<(#(#type_names,)*)>,
                 ) -> u16 {
                     struct Args<#(#type_names),*>(
                         ::core::marker::PhantomData<(#(#type_names,)*)>
@@ -275,7 +288,7 @@ fn generate_for_module(parsed: TraceImplInput, module_key: &str, line: usize) ->
                     Args::<#(#type_names),*>::EVENT_ID
                 }
 
-                __wpp_emit_annotation(#(&#param_names),*)
+                __wpp_emit_annotation(__wpp_tag)
             }
         }
     } else {
@@ -732,6 +745,7 @@ mod tests {
         assert!(with_args_out.contains("App // SRC=device.rs MJ= MN="));
         assert!(with_args_out.contains("event_format_line (\"device_rs99\""));
         assert!(with_args_out.contains("# [inline (always)] fn __wpp_emit_annotation"));
+        assert!(with_args_out.contains("if false"));
     }
 
     #[test]
