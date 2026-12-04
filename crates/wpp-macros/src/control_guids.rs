@@ -349,26 +349,6 @@ fn generate_provider_module(p: &Provider, idx: usize) -> TokenStream {
     }
 }
 
-fn validate_unique_keywords(providers: &[Provider]) -> Result<()> {
-    let mut seen = std::collections::HashMap::<String, String>::new();
-    for p in providers {
-        for kw in &p.keywords {
-            let name = kw.token.to_string();
-            if let Some(prev_provider) = seen.insert(name.clone(), p.name.name_str.clone()) {
-                return Err(syn::Error::new(
-                    kw.token.span(),
-                    format!(
-                        "keyword '{}' is defined in both '{}' and '{}'; keywords must be unique \
-                         across all providers",
-                        name, prev_provider, p.name.name_str
-                    ),
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
 /// Generates a single unified `trace!` macro with one arm per keyword.
 ///
 /// Each keyword is matched literally and routes to the correct provider.
