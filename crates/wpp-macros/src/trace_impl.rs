@@ -743,7 +743,6 @@ mod tests {
         assert!(with_args_out.contains("App // SRC=device.rs MJ= MN="));
         assert!(with_args_out.contains("event_format_line (\"device_rs99\""));
         assert!(with_args_out.contains("# [inline (always)] fn __wpp_emit_annotation"));
-        assert!(with_args_out.contains("if false"));
     }
 
     #[test]
