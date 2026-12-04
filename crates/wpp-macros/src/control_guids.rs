@@ -3,161 +3,161 @@
 
 //! Implementation of `wpp_control_guids!` proc macro.
 
+use std::{collections::HashSet, hash::Hash};
+
 use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{
-    Ident,
-    LitInt,
-    LitStr,
-    Result,
-    Token,
-    braced,
-    parse::{Parse, ParseStream},
+    Ident, LitStr, Result, Token, braced, parse::{ParseStream, Parser}, punctuated::Punctuated,
 };
 
-// ─── AST ────────────────────────────────────────────────────────────────────
-
-struct ProviderDecl {
-    name: Ident,
-    guid_str: String,
-    guid_parts: GuidParts,
-    keywords: Vec<KeywordDecl>,
+pub struct Provider {
+    pub name: ProviderName,
+    pub control_guid: ControlGuid,
+    pub keywords: Vec<Keyword>,
 }
 
-struct KeywordDecl {
-    name: Ident,
-    bit_position: u32,
+pub struct ProviderName {
+    pub name_str: String,
+    pub token: Ident,
 }
 
-#[derive(Clone)]
-pub(super) struct GuidParts {
-    pub(super) d1: u32,
-    pub(super) d2: u16,
-    pub(super) d3: u16,
-    pub(super) d4: [u8; 8],
+pub struct ControlGuid {
+    pub guid: Guid,
+    pub guid_str: String,
+    pub token: LitStr,
 }
 
-struct ControlGuidsInput {
-    providers: Vec<ProviderDecl>,
+pub struct Keyword {
+    pub token: Ident,
+    pub bit_pos: u8,
 }
 
-// ─── Parsing ────────────────────────────────────────────────────────────────
+#[derive(Hash, Eq, PartialEq)]
+pub struct Guid {
+    pub d1: u32,
+    pub d2: u16,
+    pub d3: u16,
+    pub d4: [u8; 8],
+}
 
-impl Parse for ControlGuidsInput {
-    fn parse(input: ParseStream) -> Result<Self> {
-        let mut providers = Vec::new();
-        while !input.is_empty() {
-            providers.push(input.parse::<ProviderDecl>()?);
-        }
-        if providers.is_empty() {
-            return Err(input.error("expected at least one provider declaration"));
-        }
-        Ok(ControlGuidsInput { providers })
+fn parse_providers(input: ParseStream) -> Result<Vec<Provider>> {
+    let mut providers = Vec::new();
+
+    while !input.is_empty() {
+        providers.push(parse_provider(input)?);
     }
-}
 
-impl Parse for ProviderDecl {
-    fn parse(input: ParseStream) -> Result<Self> {
-        let name: Ident = input.parse()?;
-        if name == "wpp_tracing" || name == "__wpp_ifr" {
-            return Err(syn::Error::new(
-                name.span(),
-                "provider name is reserved for WPP lifecycle support",
-            ));
-        }
-        let guid_str = parse_guid(input)?;
-        let guid_parts =
-            parse_guid_parts(&guid_str).map_err(|e| input.error(format!("invalid GUID: {}", e)))?;
-
-        let content;
-        braced!(content in input);
-        let mut keywords = Vec::new();
-        let mut next_auto_bit: u32 = 0;
-
-        while !content.is_empty() {
-            let kw_name: Ident = content.parse()?;
-            let bit_pos = if content.peek(Token![=]) {
-                content.parse::<Token![=]>()?;
-                let lit: LitInt = content.parse()?;
-                let pos = lit.base10_parse::<u32>()?;
-                next_auto_bit = pos + 1;
-                pos
-            } else {
-                let pos = next_auto_bit;
-                next_auto_bit += 1;
-                pos
-            };
-            keywords.push(KeywordDecl {
-                name: kw_name,
-                bit_position: bit_pos,
-            });
-            if content.peek(Token![,]) {
-                content.parse::<Token![,]>()?;
-            }
-        }
-
-        Ok(ProviderDecl {
-            name,
-            guid_str,
-            guid_parts,
-            keywords,
-        })
+    if providers.is_empty() {
+        return Err(input.error("expected at least one provider"));
     }
-}
 
-fn parse_guid(input: ParseStream) -> Result<String> {
-    // The GUID must be a string literal. Bare GUIDs are split into Rust
-    // tokens before the macro runs, which fails for segments such as
-    // `34746ee9` that look like malformed numeric literals.
-    let lit: LitStr = input.parse().map_err(|error| {
-        syn::Error::new(
-            error.span(),
-            "expected a quoted control GUID, e.g. \"84bdb2e9-829e-41b3-b891-02f454bc2bd7\"",
-        )
-    })?;
-    validate_guid(&lit.value()).map_err(|message| syn::Error::new(lit.span(), message))
-}
+    if let Some(dup_index) = find_duplicate(providers.iter().map(|p| &p.name.name_str)) {
+        return Err(syn::Error::new(
+            providers[dup_index].name.token.span(),
+            "duplicate provider name",
+        ));
+    };
 
-fn validate_guid(guid: &str) -> core::result::Result<String, String> {
-    let segs: Vec<&str> = guid.split('-').collect();
-    if segs.len() != 5 {
-        return Err(format!(
-            "GUID must have 5 dash-separated segments, found {}: '{}'",
-            segs.len(),
-            guid
+    if let Some(dup_index) = find_duplicate(providers.iter().map(|p| &p.control_guid.guid)) {
+        return Err(syn::Error::new(
+            providers[dup_index].control_guid.token.span(),
+            "duplicate control GUID",
         ));
     }
-    let expected_lens = [8, 4, 4, 4, 12];
-    for (i, (seg, &exp)) in segs.iter().zip(&expected_lens).enumerate() {
-        if seg.len() != exp {
-            return Err(format!(
-                "GUID segment {} has length {} (expected {}): '{}'",
-                i,
-                seg.len(),
-                exp,
-                guid
-            ));
-        }
-        if !seg.chars().all(|c| c.is_ascii_hexdigit()) {
-            return Err(format!(
-                "GUID segment {} contains non-hex characters: '{}'",
-                i, seg
+
+    for provider in &providers {
+        if let Some(dup_index) = find_duplicate(provider.keywords.iter().map(|kw| &kw.token)) {
+            return Err(syn::Error::new(
+                provider.keywords[dup_index].token.span(),
+                "duplicate keyword",
             ));
         }
     }
-    Ok(guid.to_string())
+
+    Ok(providers)
 }
 
-pub(super) fn parse_guid_parts(s: &str) -> core::result::Result<GuidParts, String> {
-    let segs: Vec<&str> = s.split('-').collect();
-    if segs.len() != 5 {
-        return Err("expected 5 segments".into());
+fn parse_provider(input: ParseStream) -> Result<Provider> {
+    let ident: Ident = input.parse()?;
+    if ident == "wpp_tracing" || ident == "__wpp_ifr" {
+        return Err(syn::Error::new(
+            ident.span(),
+            "provider name is reserved for WPP lifecycle support",
+        ));
     }
-    let d1 = u32::from_str_radix(segs[0], 16).map_err(|e| e.to_string())?;
-    let d2 = u16::from_str_radix(segs[1], 16).map_err(|e| e.to_string())?;
-    let d3 = u16::from_str_radix(segs[2], 16).map_err(|e| e.to_string())?;
-    let d4_hi = u16::from_str_radix(segs[3], 16).map_err(|e| e.to_string())?;
-    let d4_lo = u64::from_str_radix(segs[4], 16).map_err(|e| e.to_string())?;
+
+    Ok(Provider {
+        name: ProviderName {
+            name_str: ident.to_string(),
+            token: ident,
+        },
+        control_guid: parse_control_guid(input)?,
+        keywords: parse_keywords(input)?,
+    })
+}
+
+fn parse_keywords(input: ParseStream) -> Result<Vec<Keyword>> {
+    let content;
+    braced!(content in input);
+
+    const MAX_KEYWORDS: usize = 32; // TMC records do not accept more than 32 keywords
+    Punctuated::<Ident, Token![,]>::parse_terminated(&content)?
+        .into_iter()
+        .enumerate()
+        .map(|(index, ident)| {
+            if index >= MAX_KEYWORDS {
+                Err(syn::Error::new(
+                    ident.span(),
+                    format!("more than {} keywords specified", MAX_KEYWORDS),
+                ))
+            } else {
+                Ok(Keyword {
+                    token: ident,
+                    bit_pos: index as u8,
+                })
+            }
+        })
+        .collect()
+}
+
+pub fn parse_control_guid(input: ParseStream) -> Result<ControlGuid> {
+    let token: LitStr = input.parse().map_err(|error| {
+        syn::Error::new(
+            error.span(),
+            "expected a quoted GUID, e.g. \"84bdb2e9-829e-41b3-b891-02f454bc2bd7\"",
+        )
+    })?;
+
+    let guid_str = token.value();
+
+    let guid = parse_guid(&guid_str)
+        .map_err(|message| syn::Error::new(token.span(), message))?;
+    
+    Ok(ControlGuid {
+        guid,
+        guid_str,
+        token,
+    })
+}
+
+pub fn parse_guid(guid_str: &str) -> std::result::Result<Guid, String> {
+    let guid_str = guid_str.replace('-', "");
+
+    if guid_str.len() != 32 {
+        return Err("GUID must have 32 hex digits".to_string());
+    }
+
+    if !guid_str.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("GUID contains non-hex characters".to_string());
+    }
+
+    let d1 = u32::from_str_radix(&guid_str[0..8], 16).map_err(|e| e.to_string())?;
+    let d2 = u16::from_str_radix(&guid_str[8..12], 16).map_err(|e| e.to_string())?;
+    let d3 = u16::from_str_radix(&guid_str[12..16], 16).map_err(|e| e.to_string())?;
+    let d4_hi = u16::from_str_radix(&guid_str[16..20], 16).map_err(|e| e.to_string())?;
+    let d4_lo = u64::from_str_radix(&guid_str[20..32], 16).map_err(|e| e.to_string())?;
+
     let mut d4 = [0u8; 8];
     d4[0] = (d4_hi >> 8) as u8;
     d4[1] = d4_hi as u8;
@@ -167,28 +167,44 @@ pub(super) fn parse_guid_parts(s: &str) -> core::result::Result<GuidParts, Strin
     d4[5] = (d4_lo >> 16) as u8;
     d4[6] = (d4_lo >> 8) as u8;
     d4[7] = d4_lo as u8;
-    Ok(GuidParts { d1, d2, d3, d4 })
+
+    Ok(Guid { d1, d2, d3, d4 })
+}
+
+fn find_duplicate<I>(iter: I) -> Option<usize>
+where
+    I: IntoIterator,
+    I::Item: Eq + Hash,
+{
+    let iter = iter.into_iter();
+    let (lower, _) = iter.size_hint();
+    let mut seen = HashSet::with_capacity(lower);
+
+    iter.enumerate()
+        .position(|(_, item)| !seen.insert(item))
 }
 
 // ─── Code generation ────────────────────────────────────────────────────────
 
 pub fn generate(input: TokenStream) -> Result<TokenStream> {
-    let parsed: ControlGuidsInput = syn::parse2(input)?;
+    let providers = parse_providers.parse2(input)?;
+
     let mut output = TokenStream::new();
 
-    validate_unique_keywords(&parsed.providers)?;
+    output.extend(generate_control_guid_array(&providers));
 
-    output.extend(generate_control_guid_array(&parsed.providers));
-    for (idx, provider) in parsed.providers.iter().enumerate() {
+    for (idx, provider) in providers.iter().enumerate() {
         output.extend(generate_provider_module(provider, idx));
     }
-    output.extend(generate_wpp_flag_enum(&parsed.providers));
-    output.extend(generate_unified_trace_macro(&parsed.providers));
+
+    output.extend(generate_unified_trace_macro(&providers));
     output.extend(generate_level_macro());
-    output.extend(generate_lifecycle_module(&parsed.providers));
+    output.extend(generate_lifecycle_module(&providers));
+
     if cfg!(feature = "ifr") {
-        output.extend(generate_ifr_module(&parsed.providers));
+        output.extend(generate_ifr_module(&providers));
     }
+
     Ok(output)
 }
 
@@ -196,14 +212,14 @@ pub fn generate(input: TokenStream) -> Result<TokenStream> {
 ///
 /// Each provider module references its GUID via
 /// `super::WPP_CONTROL_GUIDS[CB_INDEX]`.
-fn generate_control_guid_array(providers: &[ProviderDecl]) -> TokenStream {
+fn generate_control_guid_array(providers: &[Provider]) -> TokenStream {
     let num_providers = providers.len();
     let num_providers_lit = proc_macro2::Literal::usize_unsuffixed(num_providers);
 
     let guid_elements: Vec<TokenStream> = providers
         .iter()
         .map(|p| {
-            let gp = &p.guid_parts;
+            let gp = &p.control_guid.guid;
             let (d1, d2, d3) = (gp.d1, gp.d2, gp.d3);
             let d4_tokens: Vec<TokenStream> = gp
                 .d4
@@ -227,24 +243,24 @@ fn generate_control_guid_array(providers: &[ProviderDecl]) -> TokenStream {
     }
 }
 
-fn generate_provider_module(p: &ProviderDecl, idx: usize) -> TokenStream {
-    let mod_name = &p.name;
+fn generate_provider_module(p: &Provider, idx: usize) -> TokenStream {
+    let mod_name = &p.name.token;
 
     let kw_consts: Vec<TokenStream> = p
         .keywords
         .iter()
         .map(|kw| {
-            let name = &kw.name;
-            let value = 1u64 << kw.bit_position;
+            let name = &kw.token;
+            let value = 1u64 << kw.bit_pos;
             quote! { #[allow(non_upper_case_globals)] pub const #name: u64 = #value; }
         })
         .collect();
 
-    let provider_name_str = p.name.to_string();
-    let guid_str = &p.guid_str;
+    let provider_name_str = &p.name.name_str;
+    let guid_str = &p.control_guid.guid_str;
     // TMC annotation lists each flag by name only (no bit suffix).
     let kw_annotation_strings: Vec<String> =
-        p.keywords.iter().map(|kw| kw.name.to_string()).collect();
+        p.keywords.iter().map(|kw| kw.token.to_string()).collect();
 
     let cb_index_lit = proc_macro2::Literal::usize_unsuffixed(idx);
 
@@ -333,208 +349,22 @@ fn generate_provider_module(p: &ProviderDecl, idx: usize) -> TokenStream {
     }
 }
 
-fn validate_unique_keywords(providers: &[ProviderDecl]) -> Result<()> {
-    let mut seen = std::collections::HashMap::<String, String>::new();
-    for p in providers {
-        for kw in &p.keywords {
-            let name = kw.name.to_string();
-            if let Some(prev_provider) = seen.insert(name.clone(), p.name.to_string()) {
-                return Err(syn::Error::new(
-                    kw.name.span(),
-                    format!(
-                        "keyword '{}' is defined in both '{}' and '{}'; keywords must be unique \
-                         across all providers",
-                        name, prev_provider, p.name
-                    ),
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Generates the `TraceLevel` and `WppFlag` enums.
-///
-/// `WppFlag` follows the reference implementation: each variant carries
-/// `(control_idx, flag_idx)` and provides `control_index()`, `flag_index()`,
-/// `as_tuple()`, `by_name()`, `all()`, `count()`.
-fn generate_wpp_flag_enum(providers: &[ProviderDecl]) -> TokenStream {
-    let has_flags = providers.iter().any(|p| !p.keywords.is_empty());
-
-    struct VariantInfo {
-        variant_ident: Ident,
-        flag_name: String,
-        control_idx: usize,
-        flag_idx: usize,
-    }
-
-    let variants: Vec<VariantInfo> = providers
-        .iter()
-        .enumerate()
-        .flat_map(|(control_idx, p)| {
-            p.keywords
-                .iter()
-                .enumerate()
-                .map(move |(flag_idx, kw)| VariantInfo {
-                    variant_ident: kw.name.clone(),
-                    flag_name: kw.name.to_string(),
-                    control_idx,
-                    flag_idx,
-                })
-        })
-        .collect();
-
-    let enum_variants: Vec<TokenStream> = variants
-        .iter()
-        .map(|v| {
-            let ident = &v.variant_ident;
-            quote! { #ident(usize, usize) }
-        })
-        .collect();
-
-    let name_match_arms: Vec<TokenStream> = variants
-        .iter()
-        .map(|v| {
-            let ident = &v.variant_ident;
-            let name = &v.flag_name;
-            let ctrl_idx = proc_macro2::Literal::usize_unsuffixed(v.control_idx);
-            let flag_idx = proc_macro2::Literal::usize_unsuffixed(v.flag_idx);
-            quote! { #name => ::core::option::Option::Some(Self::#ident(#ctrl_idx, #flag_idx)) }
-        })
-        .collect();
-
-    let static_entries: Vec<TokenStream> = variants
-        .iter()
-        .map(|v| {
-            let ident = &v.variant_ident;
-            let ctrl_idx = proc_macro2::Literal::usize_unsuffixed(v.control_idx);
-            let flag_idx = proc_macro2::Literal::usize_unsuffixed(v.flag_idx);
-            quote! { Self::#ident(#ctrl_idx, #flag_idx) }
-        })
-        .collect();
-
-    let control_idx_arms: Vec<TokenStream> = variants
-        .iter()
-        .map(|v| {
-            let ident = &v.variant_ident;
-            quote! { Self::#ident(ctrl, _) => *ctrl }
-        })
-        .collect();
-
-    let flag_idx_arms: Vec<TokenStream> = variants
-        .iter()
-        .map(|v| {
-            let ident = &v.variant_ident;
-            quote! { Self::#ident(_, flag) => *flag }
-        })
-        .collect();
-
-    let tuple_arms: Vec<TokenStream> = variants
-        .iter()
-        .map(|v| {
-            let ident = &v.variant_ident;
-            quote! { Self::#ident(ctrl, flag) => (*ctrl, *flag) }
-        })
-        .collect();
-
-    let num_flags = variants.len();
-
-    // TraceLevel is always generated; WppFlag only when flags exist
-    let wpp_flag_block = if has_flags {
-        quote! {
-            #[allow(missing_docs)]
-            #[allow(non_camel_case_types)]
-            #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-            #[repr(C)]
-            pub enum WppFlag {
-                #(#enum_variants),*
-            }
-
-            impl WppFlag {
-                #[inline]
-                pub const fn control_index(&self) -> usize {
-                    match self { #(#control_idx_arms),* }
-                }
-
-                #[inline]
-                pub const fn flag_index(&self) -> usize {
-                    match self { #(#flag_idx_arms),* }
-                }
-
-                #[inline]
-                pub const fn as_tuple(&self) -> (usize, usize) {
-                    match self { #(#tuple_arms),* }
-                }
-
-                #[inline]
-                pub fn by_name(name: &str) -> ::core::option::Option<Self> {
-                    match name {
-                        #(#name_match_arms,)*
-                        _ => ::core::option::Option::None
-                    }
-                }
-
-                #[inline]
-                pub const fn all() -> &'static [Self] {
-                    &[#(#static_entries),*]
-                }
-
-                #[inline]
-                pub const fn count() -> usize { #num_flags }
-            }
-        }
-    } else {
-        quote! {}
-    };
-
-    quote! {
-        // TODO: TraceLevel can be declared in wpp crate instead of being generated here
-        #[allow(missing_docs)]
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-        #[repr(u8)]
-        pub enum TraceLevel {
-            None = 0,
-            Critical = 1,
-            Error = 2,
-            Warning = 3,
-            Information = 4,
-            Verbose = 5,
-            Reserved6 = 6,
-            Reserved7 = 7,
-            Reserved8 = 8,
-            Reserved9 = 9,
-        }
-
-        impl TraceLevel {
-            #[inline]
-            pub const fn value(&self) -> u8 { *self as u8 }
-
-            #[inline]
-            pub const fn is_verbose_or_below(&self) -> bool {
-                (*self as u8) <= (Self::Verbose as u8)
-            }
-        }
-
-        #wpp_flag_block
-    }
-}
-
 /// Generates a single unified `trace!` macro with one arm per keyword.
 ///
 /// Each keyword is matched literally and routes to the correct provider.
 /// A default arm (no keyword) routes to the first provider with keyword=0.
-fn generate_unified_trace_macro(providers: &[ProviderDecl]) -> TokenStream {
+fn generate_unified_trace_macro(providers: &[Provider]) -> TokenStream {
     let dollar = proc_macro2::Punct::new('$', proc_macro2::Spacing::Alone);
 
     // Build one arm per keyword across all providers
     let mut arms: Vec<TokenStream> = Vec::new();
     for provider in providers {
-        let mod_name = &provider.name;
-        let provider_name_str = provider.name.to_string();
-        let guid_str = &provider.guid_str;
+        let mod_name = &provider.name.token;
+        let provider_name_str = &provider.name.name_str;
+        let guid_str = &provider.control_guid.guid_str;
 
         for kw in &provider.keywords {
-            let kw_name = &kw.name;
+            let kw_name = &kw.token;
             arms.push(quote! {
                 (#dollar level:ident, #kw_name, #dollar fmt:literal #dollar(, #dollar arg:expr)*) => {{
                     const __WPP_LEVEL: u8 = __wpp_level_to_u8!(#dollar level);
@@ -558,9 +388,9 @@ fn generate_unified_trace_macro(providers: &[ProviderDecl]) -> TokenStream {
 
     // Default arm: no keyword → first provider, keyword = 0
     if let Some(first) = providers.first() {
-        let mod_name = &first.name;
-        let provider_name_str = first.name.to_string();
-        let guid_str = &first.guid_str;
+        let mod_name = &first.name.token;
+        let provider_name_str = &first.name.name_str;
+        let guid_str = &first.control_guid.guid_str;
 
         arms.push(quote! {
             (#dollar level:ident, #dollar fmt:literal #dollar(, #dollar arg:expr)*) => {{
@@ -599,13 +429,13 @@ fn generate_level_macro() -> TokenStream {
     }
 }
 
-fn generate_lifecycle_module(providers: &[ProviderDecl]) -> TokenStream {
+fn generate_lifecycle_module(providers: &[Provider]) -> TokenStream {
     let init_calls = providers.iter().map(|provider| {
-        let name = &provider.name;
+        let name = &provider.name.token;
         quote! { unsafe { super::#name::init(); } }
     });
     let cleanup_calls = providers.iter().rev().map(|provider| {
-        let name = &provider.name;
+        let name = &provider.name.token;
         quote! { super::#name::clean_up(); }
     });
     let (ifr_init_driver, ifr_init_app, ifr_cleanup) = if cfg!(feature = "ifr") {
@@ -697,7 +527,7 @@ fn generate_lifecycle_module(providers: &[ProviderDecl]) -> TokenStream {
 /// - `init_driver(driver_object, registry_path)` — starts driver IFR
 /// - `init()` — starts application IFR in user mode
 /// - `cleanup()` — stops IFR tracing
-fn generate_ifr_module(providers: &[ProviderDecl]) -> TokenStream {
+fn generate_ifr_module(providers: &[Provider]) -> TokenStream {
     let app_init = if !cfg!(feature = "kernel_mode") {
         quote! {
             /// Initializes application IFR without a driver context.
@@ -947,13 +777,13 @@ mod tests {
 
     #[test]
     fn lifecycle_module_initializes_and_cleans_up_in_order() {
-        let parsed: ControlGuidsInput = syn::parse2(quote! {
-            First "34746ee9-2982-4967-aac1-fece7a3dfc3c" { GENERAL }
-            Second "c5a04b92-0ed8-45ec-9732-aa27fdc95e45" { OTHER }
-        })
-        .unwrap();
-        let module: syn::ItemMod =
-            syn::parse2(generate_lifecycle_module(&parsed.providers)).unwrap();
+        let providers = parse_providers
+            .parse2(quote! {
+                First "34746ee9-2982-4967-aac1-fece7a3dfc3c" { GENERAL }
+                Second "c5a04b92-0ed8-45ec-9732-aa27fdc95e45" { OTHER }
+            })
+            .unwrap();
+        let module: syn::ItemMod = syn::parse2(generate_lifecycle_module(&providers)).unwrap();
         assert_eq!(module.ident, "wpp_tracing");
         let functions: Vec<_> = module
             .content
@@ -1047,11 +877,12 @@ mod tests {
 
     #[test]
     fn ifr_entry_points_share_raw_initialization() {
-        let parsed: ControlGuidsInput = syn::parse2(quote! {
-            App "34746ee9-2982-4967-aac1-fece7a3dfc3c" { GENERAL }
-        })
-        .unwrap();
-        let module: syn::ItemMod = syn::parse2(generate_ifr_module(&parsed.providers)).unwrap();
+        let providers = parse_providers
+            .parse2(quote! {
+                App "34746ee9-2982-4967-aac1-fece7a3dfc3c" { GENERAL }
+            })
+            .unwrap();
+        let module: syn::ItemMod = syn::parse2(generate_ifr_module(&providers)).unwrap();
         let functions: Vec<_> = module
             .content
             .unwrap()
@@ -1115,7 +946,7 @@ mod tests {
 
     #[test]
     fn guid_parsing() {
-        let gp = parse_guid_parts("84bdb2e9-829e-41b3-b891-02f454bc2bd7").unwrap();
+        let gp = parse_guid("84bdb2e9-829e-41b3-b891-02f454bc2bd7").unwrap();
         assert_eq!(gp.d1, 0x84BDB2E9);
         assert_eq!(gp.d2, 0x829E);
         assert_eq!(gp.d3, 0x41B3);
@@ -1126,9 +957,12 @@ mod tests {
         let input = quote! {
             App "34746ee9-2982-4967-aac1-fece7a3dfc3c" { GENERAL }
         };
-        let provider: ProviderDecl = syn::parse2(input).unwrap();
-        assert_eq!(provider.guid_str, "34746ee9-2982-4967-aac1-fece7a3dfc3c");
-        assert_eq!(provider.guid_parts.d1, 0x34746EE9);
+        let provider = parse_provider.parse2(input).unwrap();
+        assert_eq!(
+            provider.control_guid.guid_str,
+            "34746ee9-2982-4967-aac1-fece7a3dfc3c"
+        );
+        assert_eq!(provider.control_guid.guid.d1, 0x34746EE9);
     }
 
     #[test]
@@ -1136,8 +970,8 @@ mod tests {
         let input = quote! {
             App cb94defb-592a-4509-8f2e-54f204929669 { GENERAL }
         };
-        let error = syn::parse2::<ProviderDecl>(input).err().unwrap();
-        assert!(error.to_string().contains("expected a quoted control GUID"));
+        let error = parse_provider.parse2(input).err().unwrap();
+        assert!(error.to_string().contains("expected a quoted GUID"));
     }
 
     #[test]
@@ -1145,8 +979,8 @@ mod tests {
         let input = quote! {
             App " 34746ee9-2982-4967-aac1-fece7a3dfc3c" { GENERAL }
         };
-        let error = syn::parse2::<ProviderDecl>(input).err().unwrap();
-        assert!(error.to_string().contains("GUID segment 0 has length 9"));
+        let error = parse_provider.parse2(input).err().unwrap();
+        assert!(error.to_string().contains("GUID must have 32 hex digits"));
     }
 
     #[test]
@@ -1154,7 +988,131 @@ mod tests {
         let input = quote! {
             App "34746ee9-2982-4967-aac1" { GENERAL }
         };
-        let error = syn::parse2::<ProviderDecl>(input).err().unwrap();
-        assert!(error.to_string().contains("5 dash-separated segments"));
+        let error = parse_provider.parse2(input).err().unwrap();
+        assert!(error.to_string().contains("GUID must have 32 hex digits"));
+    }
+
+    #[test]
+    fn keywords_require_comma_separator() {
+        let input = quote! {
+            App "34746ee9-2982-4967-aac1-fece7a3dfc3c" { GENERAL OTHER }
+        };
+        let error = parse_provider.parse2(input).err().unwrap();
+        assert!(error.to_string().contains("expected `,`"));
+    }
+
+    #[test]
+    fn keywords_allow_optional_trailing_comma_and_assign_sequential_bits() {
+        let without_trailing = parse_provider
+            .parse2(quote! {
+                App "34746ee9-2982-4967-aac1-fece7a3dfc3c" { GENERAL, IO, CONFIG }
+            })
+            .unwrap();
+        let with_trailing = parse_provider
+            .parse2(quote! {
+                App "34746ee9-2982-4967-aac1-fece7a3dfc3c" { GENERAL, IO, CONFIG, }
+            })
+            .unwrap();
+
+        for provider in [without_trailing, with_trailing] {
+            let pairs: Vec<(String, u8)> = provider
+                .keywords
+                .iter()
+                .map(|kw| (kw.token.to_string(), kw.bit_pos))
+                .collect();
+            assert_eq!(
+                pairs,
+                vec![
+                    ("GENERAL".to_string(), 0),
+                    ("IO".to_string(), 1),
+                    ("CONFIG".to_string(), 2),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn keywords_reject_more_than_32() {
+        let kws: Vec<Ident> = (0..33)
+            .map(|i| Ident::new(&format!("KW_{}", i), proc_macro2::Span::call_site()))
+            .collect();
+        let input = quote! {
+            App "34746ee9-2982-4967-aac1-fece7a3dfc3c" { #(#kws),* }
+        };
+        let error = parse_provider.parse2(input).err().unwrap();
+        assert!(error.to_string().contains("more than 32 keywords specified"));
+    }
+
+    #[test]
+    fn duplicate_provider_names_are_rejected() {
+        let error = parse_providers
+            .parse2(quote! {
+                General "34746ee9-2982-4967-aac1-fece7a3dfc3c" { CORE }
+                General "c5a04b92-0ed8-45ec-9732-aa27fdc95e45" { IO }
+            })
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains("duplicate provider name"));
+    }
+
+    #[test]
+    fn provider_names_differing_only_in_case_are_allowed() {
+        let providers = parse_providers
+            .parse2(quote! {
+                General "34746ee9-2982-4967-aac1-fece7a3dfc3c" { CORE }
+                general "c5a04b92-0ed8-45ec-9732-aa27fdc95e45" { IO }
+            })
+            .unwrap();
+        let names: Vec<&str> = providers.iter().map(|p| p.name.name_str.as_str()).collect();
+        assert_eq!(names, vec!["General", "general"]);
+    }
+
+    #[test]
+    fn duplicate_control_guids_are_rejected_regardless_of_case() {
+        for second_guid in [
+            "34746ee9-2982-4967-aac1-fece7a3dfc3c",
+            "34746EE9-2982-4967-AAC1-FECE7A3DFC3C",
+            "34746Ee9-2982-4967-AaC1-feCe7a3dFc3c",
+        ] {
+            let error = parse_providers
+                .parse2(quote! {
+                    First "34746ee9-2982-4967-aac1-fece7a3dfc3c" { CORE }
+                    Second #second_guid { IO }
+                })
+                .err()
+                .unwrap();
+            assert!(
+                error.to_string().contains("duplicate control GUID"),
+                "unexpected error for {second_guid}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn duplicate_keywords_within_provider_are_rejected() {
+        let error = parse_providers
+            .parse2(quote! {
+                General "34746ee9-2982-4967-aac1-fece7a3dfc3c" { Core, Core }
+            })
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains("duplicate keyword"));
+    }
+
+    #[test]
+    fn keywords_differing_only_in_case_are_allowed() {
+        let providers = parse_providers
+            .parse2(quote! {
+                General "34746ee9-2982-4967-aac1-fece7a3dfc3c" { Core, core }
+                Perf "c5a04b92-0ed8-45ec-9732-aa27fdc95e45" { CORE }
+            })
+            .unwrap();
+        let kws: Vec<(String, u8)> = providers[0]
+            .keywords
+            .iter()
+            .map(|kw| (kw.token.to_string(), kw.bit_pos))
+            .collect();
+        assert_eq!(kws, vec![("Core".to_string(), 0), ("core".to_string(), 1)]);
+        assert_eq!(providers[1].keywords[0].token.to_string(), "CORE");
     }
 }
