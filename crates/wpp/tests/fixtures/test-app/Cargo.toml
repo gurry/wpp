@@ -1,0 +1,15 @@
+[workspace]
+
+[package]
+edition = "2024"
+name = "test-app"
+version = "0.1.0"
+description = "Dedicated user-mode test fixture for WPP end-to-end tracing tests"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+wpp = { path = "../../.." }
+
+[profile.release]
+debug = 2

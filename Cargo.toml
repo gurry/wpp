@@ -1,8 +1,13 @@
 [workspace]
 members = ["crates/wpp", "crates/wpp-macros"]
 # Driver examples must be excluded since only one WDK configuration per build graph is supported.
-# The user-mode example needs nightly features, so it is built standalone as well.
-exclude = ["examples/kmdf-driver", "examples/umdf-driver", "examples/test-app"]
+# The user-mode example and E2E test fixture need nightly features, so they are built standalone as well.
+exclude = [
+    "examples/kmdf-driver",
+    "examples/umdf-driver",
+    "examples/test-app",
+    "crates/wpp/tests/fixtures/test-app",
+]
 resolver = "3"
 
 [workspace.package]

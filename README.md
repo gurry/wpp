@@ -29,3 +29,27 @@ Each example is built separately from its own directory with `cargo +nightly bui
 * [umdf-driver](./examples/umdf-driver): UMDF driver tracing through ETW and IFR.
 * [test-app](./examples/test-app): Rust console application tracing
   through ETW.
+
+## End-to-End Tests
+
+`crates/wpp/tests/e2e.rs` builds a dedicated standalone nightly fixture
+([test-app](./crates/wpp/tests/fixtures/test-app)), verifies the `TMC:` and
+`TMF:` PDB annotations extracted by `tracepdb.exe`, captures live ETW traces
+with `logman.exe`, and checks decoded messages from `tracefmt.exe`.
+
+These tests are marked `#[ignore]` because they require Windows, nightly Rust,
+the Windows Driver Kit (`tracepdb.exe` and `tracefmt.exe`), and Administrator
+or `Performance Log Users` privileges. Run them with:
+
+```powershell
+cargo test -p wpp --test e2e -- --ignored --nocapture
+```
+
+Optional environment variables:
+
+* `WDK_BIN_PATH`: Directory containing `tracepdb.exe` and `tracefmt.exe`
+  (otherwise discovered from `PATH` or `Windows Kits\10\bin`).
+* `WPP_E2E_TOOLCHAIN`: Rustup toolchain used to build the fixture (default:
+  `nightly`).
+* `WPP_E2E_KEEP_ARTIFACTS=1`: Keep per-test `.etl`/`.txt` temp directories
+  after the test finishes.
