@@ -74,6 +74,33 @@ wpp_control_guids!(
     }
 );
 
+#[allow(dead_code)]
+struct SampleStruct {
+    name: &'static str,
+}
+
+impl SampleStruct {
+    fn trace_assoc() {
+        trace!(INFO, GENERAL, "trace statement in associated func of a struct")
+    }
+
+    fn trace(&self) {
+        trace!(INFO, GENERAL, "trace statement in instance method of a struct");
+    }
+}
+
+trait SampleTrait {
+    fn trace_trait_method(&self) {
+        trace!(INFO, GENERAL, "trace statement in trait method");
+    }
+
+    fn trace_trait_assoc() {
+        trace!(INFO, GENERAL, "trace statement in trait associated method");
+    }
+}
+
+impl SampleTrait for SampleStruct {}
+
 fn main() -> Result<(), &'static str> {
     // SAFETY: Tracing is cleaned up before the application exits.
     unsafe { wpp_tracing::init() };
@@ -181,6 +208,13 @@ fn main() -> Result<(), &'static str> {
 
     // Trace statement without a keyword, using the default provider.
     trace!(INFO, "Default provider message without keyword");
+
+    let sample = SampleStruct { name: "sample" };
+    sample.trace();
+    SampleStruct::trace_assoc();
+
+    sample.trace_trait_method();
+    SampleStruct::trace_trait_assoc();
     
     // SAFETY: All tracing above is synchronous and has completed.
     unsafe { wpp_tracing::cleanup() };
