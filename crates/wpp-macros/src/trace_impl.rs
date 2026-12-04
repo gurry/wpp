@@ -18,7 +18,7 @@ use syn::{
     parse::{Parse, ParseStream},
 };
 
-use crate::control_guids::{GuidParts, parse_guid_parts};
+use crate::control_guids::{Guid, parse_control_guid};
 
 // ─── AST ────────────────────────────────────────────────────────────────────
 
@@ -26,7 +26,7 @@ struct TraceImplInput {
     provider_mod: TokenStream,
     ifr_state: TokenStream,
     provider_name: String,
-    guid: GuidParts,
+    guid: Guid,
     level_expr: Expr,
     level_name: String,
     keyword_ident: Ident,
@@ -54,9 +54,8 @@ impl Parse for TraceImplInput {
 
         input.parse::<Token![,]>()?;
         parse_at_key(input, "guid")?;
-        let guid: LitStr = input.parse()?;
-        let guid = parse_guid_parts(&guid.value())
-            .map_err(|error| syn::Error::new(guid.span(), format!("invalid provider GUID: {error}")))?;
+        let guid = parse_control_guid(input)
+            .map_err(|error| syn::Error::new(error.span(), format!("invalid provider GUID: {error}")))?;
 
         input.parse::<Token![,]>()?;
         parse_at_key(input, "level")?;
@@ -85,7 +84,7 @@ impl Parse for TraceImplInput {
             provider_mod,
             ifr_state,
             provider_name: provider_name.value(),
-            guid,
+            guid: guid.guid,
             level_expr,
             level_name: level_name_ident.to_string(),
             keyword_ident,
@@ -620,7 +619,7 @@ fn format_typev_name(module_key: &str, line: usize) -> String {
 /// value is a well-formed UUID that the trace decoder accepts.
 /// TODO: Accept relative path to module root instead of full file path to ensure 
 /// reproducible module keys even when the project moved to a different parent path.
-fn compute_module_decode_guid(module_key: &str, provider_guid: &GuidParts) -> ModuleGuid {
+fn compute_module_decode_guid(module_key: &str, provider_guid: &Guid) -> ModuleGuid {
     // Extend the module-only scheme above with the provider control GUID:
     // TracePDB groups TMF records by decode GUID and retains one provider label,
     // so providers in the same module need distinct decode GUIDs. The control
@@ -660,6 +659,7 @@ fn compute_module_decode_guid(module_key: &str, provider_guid: &GuidParts) -> Mo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::control_guids::parse_guid;
 
     const SAMPLE_PROVIDER_GUID: &str = "cb94defb-592a-4509-8f2e-54f204929669";
     const PNP_PROVIDER_GUID: &str = "a1b2c3d4-e5f6-7890-abcd-ef1234567890";
@@ -788,11 +788,11 @@ mod tests {
 
     #[test]
     fn module_decode_guid_deterministic() {
-        let provider = parse_guid_parts(SAMPLE_PROVIDER_GUID).unwrap();
+        let provider = parse_guid(SAMPLE_PROVIDER_GUID).unwrap();
         let a = compute_module_decode_guid("src/device.rs", &provider);
         let b = compute_module_decode_guid("src/device.rs", &provider);
         assert_eq!(a.guid_str, b.guid_str);
-        let parts = parse_guid_parts(&a.guid_str).unwrap();
+        let parts = parse_guid(&a.guid_str).unwrap();
         assert_eq!(
             (a.d1, a.d2, a.d3, a.d4),
             (parts.d1, parts.d2, parts.d3, parts.d4)
@@ -802,7 +802,7 @@ mod tests {
 
     #[test]
     fn module_decode_guid_differs_per_module() {
-        let provider = parse_guid_parts(SAMPLE_PROVIDER_GUID).unwrap();
+        let provider = parse_guid(SAMPLE_PROVIDER_GUID).unwrap();
         let a = compute_module_decode_guid("src/device.rs", &provider);
         let b = compute_module_decode_guid("src/queue.rs", &provider);
         assert_ne!(a.guid_str, b.guid_str);
@@ -810,8 +810,8 @@ mod tests {
 
     #[test]
     fn module_decode_guid_differs_per_provider() {
-        let sample = parse_guid_parts(SAMPLE_PROVIDER_GUID).unwrap();
-        let pnp = parse_guid_parts(PNP_PROVIDER_GUID).unwrap();
+        let sample = parse_guid(SAMPLE_PROVIDER_GUID).unwrap();
+        let pnp = parse_guid(PNP_PROVIDER_GUID).unwrap();
         let a = compute_module_decode_guid("src/lib.rs", &sample);
         let b = compute_module_decode_guid("src/lib.rs", &pnp);
         assert_ne!(a.guid_str, b.guid_str);
@@ -819,8 +819,8 @@ mod tests {
 
     #[test]
     fn module_decode_guid_ignores_provider_guid_case() {
-        let lower = parse_guid_parts(SAMPLE_PROVIDER_GUID).unwrap();
-        let upper = parse_guid_parts(&SAMPLE_PROVIDER_GUID.to_ascii_uppercase()).unwrap();
+        let lower = parse_guid(SAMPLE_PROVIDER_GUID).unwrap();
+        let upper = parse_guid(&SAMPLE_PROVIDER_GUID.to_ascii_uppercase()).unwrap();
         let a = compute_module_decode_guid("src/lib.rs", &lower);
         let b = compute_module_decode_guid("src/lib.rs", &upper);
         assert_eq!(a.guid_str, b.guid_str);
@@ -844,7 +844,7 @@ mod tests {
 
     #[test]
     fn module_decode_guid_is_v4_variant() {
-        let provider = parse_guid_parts(SAMPLE_PROVIDER_GUID).unwrap();
+        let provider = parse_guid(SAMPLE_PROVIDER_GUID).unwrap();
         let g = compute_module_decode_guid("src/lib.rs", &provider);
         // Version nibble (top of d3) must be 4.
         assert_eq!(g.d3 & 0xF000, 0x4000);
