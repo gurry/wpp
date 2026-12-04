@@ -124,7 +124,9 @@ fn fixture_target_dir() -> PathBuf {
                 .join("..")
                 .join("target")
         });
-    base_target.join("e2e-test-app")
+    std::path::absolute(base_target)
+        .expect("failed to resolve E2E target directory")
+        .join("e2e-test-app")
 }
 
 fn built_fixture(profile: BuildProfile) -> &'static BuiltFixture {
