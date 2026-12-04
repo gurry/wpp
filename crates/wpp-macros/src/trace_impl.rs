@@ -227,18 +227,16 @@ fn generate_for_module(parsed: TraceImplInput, module_key: &str, line: usize) ->
     let annotation_call = if field_count > 0 {
         quote_spanned! { format_span =>
             {
-                // Bind inferred field types into a zero-sized `PhantomData` in a dead
-                // branch so `#[inline(always)]` emits the `S_ANNOTATION` inside the
+                // Bind inferred field types into a zero-sized `PhantomData` so 
+                // `#[inline(always)]` emits the `S_ANNOTATION` inside the
                 // caller's PDB procedure (for accurate `FUNC=`) without allocating
                 // per-argument stack slots in debug builds.
                 let __wpp_tag = core::marker::PhantomData;
-                if false {
-                    fn __wpp_bind<#(#type_names),*>(
-                        _: &core::marker::PhantomData<(#(#type_names,)*)>,
-                        #(_: &#type_names),*
-                    ) {}
-                    __wpp_bind(&__wpp_tag, #(&#param_names),*);
-                }
+                fn __wpp_bind<#(#type_names),*>(
+                    _: &core::marker::PhantomData<(#(#type_names,)*)>,
+                    #(_: &#type_names),*
+                ) {}
+                __wpp_bind(&__wpp_tag, #(&#param_names),*);
 
                 #[inline(always)]
                 fn __wpp_emit_annotation<#(#type_names: ::wpp::WppField),*>(
