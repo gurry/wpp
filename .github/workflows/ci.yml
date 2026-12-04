@@ -47,7 +47,7 @@ jobs:
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
 
-      - name: Locate or install WPP tracing tools (tracepdb / tracefmt)
+      - name: Locate tracing tools (tracepdb / tracefmt)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -79,21 +79,10 @@ jobs:
           $toolsDir = Find-TracingToolsDir -SearchRoots @($kitsBin)
 
           if (-not $toolsDir) {
-            Write-Host 'tracepdb.exe/tracefmt.exe not found in Windows Kits; installing Microsoft.Windows.WDK.x64 via NuGet...'
-            $wdkRoot = Join-Path $env:RUNNER_TEMP 'wdk'
-            New-Item -ItemType Directory -Path $wdkRoot -Force | Out-Null
-            nuget install Microsoft.Windows.WDK.x64 -OutputDirectory $wdkRoot -NonInteractive
-            if ($LASTEXITCODE -ne 0) {
-              throw "nuget install Microsoft.Windows.WDK.x64 failed with exit code $LASTEXITCODE"
-            }
-            $toolsDir = Find-TracingToolsDir -SearchRoots @($wdkRoot)
+            throw "Unable to locate tracepdb.exe and tracefmt.exe under '$kitsBin'. They ship with the Windows SDK."
           }
 
-          if (-not $toolsDir) {
-            throw 'Unable to locate tracepdb.exe and tracefmt.exe.'
-          }
-
-          Write-Host "Using WPP tracing tools from: $toolsDir"
+          Write-Host "Using tracing tools from: $toolsDir"
           "WDK_BIN_PATH=$toolsDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Run E2E WPP tracing tests
