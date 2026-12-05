@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation
 // License: MIT OR Apache-2.0
 
-//! Implementation of `__wpp_trace_impl!` proc macro.
+//! Implementation of `trace!` proc macro.
 //!
 //! Parses Rust-style placeholders from the format string, then emits a wppv1
 //! `TMF:` annotation into the PDB via `codeview_annotation`.
@@ -9,102 +9,55 @@
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote, quote_spanned};
 use syn::{
-    Expr,
-    Ident,
-    Lit,
-    LitStr,
-    Result,
-    Token,
-    parse::{Parse, ParseStream},
+    Expr, Ident, Lit, LitStr, Result, Token, parse::{ParseStream, Parser}, punctuated::Punctuated,
 };
 
 use crate::control_guids::{Guid, parse_control_guid};
 
-// ─── AST ────────────────────────────────────────────────────────────────────
-
-struct TraceImplInput {
-    provider_mod: TokenStream,
-    ifr_state: TokenStream,
-    provider_name: String,
-    guid: Guid,
-    level_expr: Expr,
-    level_name: String,
-    keyword_ident: Ident,
+struct TraceInput {
+    level: Path,
+    keyword: Path,
     format_string: String,
     /// Span of the format-string literal — used to recover the source file
-    /// (module) the trace call lives in, which keys the per-module decode GUID.
+    /// and line number for the per-module decode GUID and `#typev` record.
     format_span: proc_macro2::Span,
     args: Vec<Expr>,
 }
 
-// ─── Parsing ────────────────────────────────────────────────────────────────
+fn parse_inputs(input: ParseStream) -> Result<TraceInput> {
+    let level: Path = parse_trace_arg(input, "expected enum value `wpp::Level`")?;
+    let keyword: Path = parse_trace_arg(input, "expected WPP keyword ")?;
 
-impl Parse for TraceImplInput {
-    fn parse(input: ParseStream) -> Result<Self> {
-        parse_at_key(input, "provider_mod")?;
-        let provider_mod = parse_path_tokens(input)?;
+    let fmt_lit: LitStr = input.parse()?;
+    let format_span = fmt_lit.span();
 
+    let args = if input.peek(Token![,]) {
         input.parse::<Token![,]>()?;
-        parse_at_key(input, "ifr_state")?;
-        let ifr_state = parse_path_tokens(input)?;
+        Punctuated::<Expr, Token![,]>::parse_terminated(input)?
+            .into_iter()
+            .collect()
+    } else if !input.is_empty() {
+        return Err(input.error("expected `,` after format string"));
+    } else {
+        Vec::new()
+    };
 
-        input.parse::<Token![,]>()?;
-        parse_at_key(input, "provider_name")?;
-        let provider_name: LitStr = input.parse()?;
-
-        input.parse::<Token![,]>()?;
-        parse_at_key(input, "guid")?;
-        let guid = parse_control_guid(input)
-            .map_err(|error| syn::Error::new(error.span(), format!("invalid provider GUID: {error}")))?;
-
-        input.parse::<Token![,]>()?;
-        parse_at_key(input, "level")?;
-        let level_expr: Expr = input.parse()?;
-
-        input.parse::<Token![,]>()?;
-        parse_at_key(input, "level_name")?;
-        let level_name_ident: Ident = input.parse()?;
-
-        input.parse::<Token![,]>()?;
-        parse_at_key(input, "keyword")?;
-        let keyword_ident: Ident = input.parse()?;
-
-        input.parse::<Token![,]>()?;
-        parse_at_key(input, "fmt")?;
-        let fmt_lit: LitStr = input.parse()?;
-        let format_span = fmt_lit.span();
-
-        let mut args = Vec::new();
-        while input.peek(Token![,]) {
-            input.parse::<Token![,]>()?;
-            args.push(input.parse::<Expr>()?);
-        }
-
-        Ok(TraceImplInput {
-            provider_mod,
-            ifr_state,
-            provider_name: provider_name.value(),
-            guid: guid.guid,
-            level_expr,
-            level_name: level_name_ident.to_string(),
-            keyword_ident,
-            format_string: fmt_lit.value(),
-            format_span,
-            args,
-        })
-    }
+    Ok(TraceInput {
+        level,
+        keyword,
+        format_string: fmt_lit.value(),
+        format_span,
+        args,
+    })
 }
 
-fn parse_at_key(input: ParseStream, expected: &str) -> Result<()> {
-    input.parse::<Token![@]>()?;
-    let key: Ident = input.parse()?;
-    if key != expected {
-        return Err(syn::Error::new(
-            key.span(),
-            format!("expected @{}", expected),
-        ));
-    }
-    Ok(())
+
+fn parse_trace_arg<T: syn::parse::Parse>(input: ParseStream, message: &str) -> Result<T> {
+    let value = input
+        .parse()
+        .map_err(|err| syn::Error::new(err.span(), message))?;
+    input.parse::<Token![,]>()?;
+    Ok(value)
 }
 
 fn parse_path_tokens(input: ParseStream) -> Result<TokenStream> {
@@ -119,12 +72,309 @@ fn parse_path_tokens(input: ParseStream) -> Result<TokenStream> {
 // ─── Code generation ────────────────────────────────────────────────────────
 
 pub fn generate(input: TokenStream) -> Result<TokenStream> {
-    let parsed: TraceImplInput = syn::parse2(input)?;
+    let parsed: TraceInput = parse_inputs.parse2(input)?;
     let (module_key, line) = call_site_from_span(parsed.format_span);
-    generate_for_module(parsed, &module_key, line)
+
+    let module_key: &str = &module_key;
+    let provider_mod = &parsed.provider_mod;
+    let ifr_state = &parsed.ifr_state;
+    let provider_name = &parsed.provider_name;
+    let guid = &parsed.guid;
+    let level_expr = &parsed.level_expr;
+    let keyword_ident = &parsed.keyword_ident;
+    let format_string = &parsed.format_string;
+    let format_span = parsed.format_span;
+    let args = &parsed.args;
+    let field_count = args.len();
+    let module_guid = compute_module_decode_guid(module_key, guid);
+    let decode_guid_str = &module_guid.guid_str;
+    let (dg1, dg2, dg3) = (module_guid.d1, module_guid.d2, module_guid.d3);
+    let dg4_tokens: Vec<TokenStream> = module_guid
+        .d4
+        .iter()
+        .map(|b| {
+            let b = *b;
+            quote!(#b)
+        })
+        .collect();
+    let format_segments = parse_format(format_string)?;
+    let placeholder_count = format_segments.len() - 1;
+    if placeholder_count != field_count {
+        return Err(syn::Error::new(
+            proc_macro2::Span::call_site(),
+            format!(
+                "format string has {} placeholder(s) but {} argument(s)",
+                placeholder_count, field_count
+            ),
+        ));
+    }
+    let event_id = compute_event_id(format_string);
+    let event_id_lit = event_id;
+    let source_file = source_file_name(module_key);
+    let annotation_lines =
+        build_tmf_annotation_header(provider_name, decode_guid_str, source_file);
+    let annotation_strings: Vec<TokenStream> =
+        annotation_lines.iter().map(|s| quote!(#s)).collect();
+    let flags = if keyword_ident == "__WPP_NO_KEYWORD" {
+        String::new()
+    } else {
+        format!(" FLAGS={}", keyword_ident)
+    };
+    let typev_name = format_typev_name(module_key, line);
+    let typev_prefix = format!(
+        "#typev {} {} \"{}",
+        typev_name, event_id, format_segments[0]
+    );
+    let typev_suffix = format!(
+        "\" //   LEVEL={}{}",
+        level_name_to_wpp(&parsed.level_name),
+        flags
+    );
+    let param_names: Vec<Ident> = (0..field_count)
+        .map(|i| format_ident!("__f{}", i))
+        .collect();
+    let bytes_names: Vec<Ident> = (0..field_count)
+        .map(|i| format_ident!("__b{}", i))
+        .collect();
+    let type_names: Vec<Ident> = (0..field_count)
+        .map(|i| format_ident!("__WppT{}", i))
+        .collect();
+    let annotation_const_names: Vec<Ident> = (0..field_count)
+        .map(|i| format_ident!("ARG_{}", i))
+        .collect();
+    let annotation_prefixes: Vec<String> = args
+        .iter()
+        .map(annotation_argument_prefix)
+        .collect();
+    let annotation_suffixes: Vec<String> = (0..field_count)
+        .map(|i| format!(" -- {}", 10 + i))
+        .collect();
+    let mut format_parts = Vec::with_capacity(field_count * 2 + 1);
+    let first_format_segment = &format_segments[0];
+    format_parts.push(quote!(#first_format_segment));
+    for (index, type_name) in type_names.iter().enumerate() {
+        let segment = &format_segments[index + 1];
+        format_parts.push(quote!(#type_name::FORMAT_SPEC));
+        format_parts.push(quote!(#segment));
+    }
+    format_parts.push(quote!(#typev_suffix));
+    let annotation_call = if field_count > 0 {
+        quote_spanned! { format_span =>
+            {
+                // Bind inferred field types into a zero-sized `PhantomData` so 
+                // `#[inline(always)]` emits the `S_ANNOTATION` inside the
+                // caller's PDB procedure (for accurate `FUNC=`) without allocating
+                // per-argument stack slots in debug builds.
+                let __wpp_tag = core::marker::PhantomData;
+                fn __wpp_bind<#(#type_names),*>(
+                    _: &core::marker::PhantomData<(#(#type_names,)*)>,
+                    #(_: &#type_names),*
+                ) {}
+                __wpp_bind(&__wpp_tag, #(&#param_names),*);
+
+                #[inline(always)]
+                fn __wpp_emit_annotation<#(#type_names: ::wpp::WppField),*>(
+                    _: core::marker::PhantomData<(#(#type_names,)*)>,
+                ) -> u16 {
+                    struct Args<#(#type_names),*>(
+                        ::core::marker::PhantomData<(#(#type_names,)*)>
+                    );
+
+                    impl<#(#type_names: ::wpp::WppField),*> Args<#(#type_names),*> {
+                        const EVENT_ID: u16 = ::wpp::field::compute_event_id(
+                            #format_string,
+                            &[#(#type_names::TYPE_NAME),*],
+                            &[#(#type_names::FORMAT_SPEC),*], // solution 1
+                        );
+
+                        const FORMAT_LINE: ::wpp::field::AnnotationString<512> =
+                            ::wpp::field::AnnotationString::event_format_line(
+                                #typev_name,
+                                Self::EVENT_ID,
+                                &[#(#format_parts),*],
+                            );
+
+                        #(
+                            const #annotation_const_names: ::wpp::field::AnnotationString<150> =
+                                ::wpp::field::AnnotationString::concat(
+                                    #annotation_prefixes,
+                                    #type_names::TYPE_NAME,
+                                    #annotation_suffixes,
+                                );
+                        )*
+                    }
+
+                    impl<#(#type_names: ::wpp::WppField),*>
+                        ::core::os::windows::CodeViewAnnotationArgs for Args<#(#type_names),*>
+                    {
+                        const ARGS: &'static [&'static str] = &[
+                            #(#annotation_strings),*,
+                            Self::FORMAT_LINE.as_str(),
+                            "{",
+                            #(Self::#annotation_const_names.as_str()),*,
+                            "}",
+                        ];
+                    }
+
+                    ::core::os::windows::codeview_annotation::<Args<#(#type_names),*>>();
+                    Args::<#(#type_names),*>::EVENT_ID
+                }
+
+                __wpp_emit_annotation(__wpp_tag)
+            }
+        }
+    } else {
+        let typev_line = format!("{}{}", typev_prefix, typev_suffix);
+        quote_spanned! { format_span =>
+            {
+                struct Args;
+
+                impl ::core::os::windows::CodeViewAnnotationArgs for Args {
+                    const ARGS: &'static [&'static str] = &[
+                        #(#annotation_strings),*, #typev_line, "{", "}"
+                    ];
+                }
+
+                ::core::os::windows::codeview_annotation::<Args>();
+            }
+        }
+    };
+    let data_descriptors: Vec<TokenStream> = bytes_names
+        .iter()
+        .map(|b| {
+            quote_spanned! { format_span =>
+                ::wpp::etw::EVENT_DATA_DESCRIPTOR {
+                    Ptr: #b.as_ptr() as usize,
+                    Size: #b.len() as u32,
+                    Reserved: 0,
+                }
+            }
+        })
+        .collect();
+    let ifr_arg_pairs: Vec<TokenStream> = bytes_names
+        .iter()
+        .map(|b| {
+            quote_spanned! { format_span => #b.as_ptr() as *const ::core::ffi::c_void, #b.len(), }
+        })
+        .collect();
+    let decode_guid_const = quote_spanned! { format_span =>
+        const __WPP_DECODE_GUID: ::wpp::GUID = ::wpp::GUID {
+            data1: #dg1, data2: #dg2, data3: #dg3, data4: [#(#dg4_tokens),*],
+        };
+    };
+    let decode_descriptor = quote_spanned! { format_span =>
+        ::wpp::etw::EVENT_DATA_DESCRIPTOR {
+            Ptr: &__WPP_DECODE_GUID as *const ::wpp::GUID as usize,
+            Size: ::core::mem::size_of::<::wpp::GUID>() as u32,
+            Reserved: ::wpp::etw::EVENT_DATA_DESCRIPTOR_TYPE_RESERVED1,
+        }
+    };
+    let total_desc_count = (field_count + 1) as u32;
+    let ifr_event_id = if field_count > 0 {
+        quote_spanned!(format_span => __wpp_event_id)
+    } else {
+        quote_spanned!(format_span => #event_id_lit)
+    };
+    let ifr_trace = if cfg!(feature = "ifr") {
+        quote_spanned! { format_span =>
+            // IFR: gated by IFR state auto_log_context (always records when IFR is initialized)
+            {
+                let __wpp_auto_ctx = #ifr_state.auto_log_context();
+                if !__wpp_auto_ctx.is_null() {
+                    // TODO: I think there should be a runtime trace level check for IFR as well.
+                    // Double check TMH implementation
+                    let mut __wpp_ifr_guid = __WPP_DECODE_GUID;
+                    unsafe {
+                        ::wpp::ifr::WppAutoLogTrace(
+                            __wpp_auto_ctx,
+                            #level_expr,
+                            (#provider_mod::#keyword_ident & 0xFFFF_FFFF) as u32,
+                            &mut __wpp_ifr_guid as *mut ::wpp::GUID
+                                as *mut ::core::ffi::c_void,
+                            #ifr_event_id,
+                            #(#ifr_arg_pairs)*
+                            ::core::ptr::null::<::core::ffi::c_void>(),
+                        )
+                    };
+                }
+            }
+        }
+    } else {
+        TokenStream::new()
+    };
+    let output = if field_count > 0 {
+        quote_spanned! { format_span => {
+            #decode_guid_const
+
+            // TODO: [P2] When ETW/IFR is disabled, we may want to skip the below work
+            #(let #param_names = ::wpp::IntoWppField::into_wpp_field(#args);)*
+            let __wpp_event_id = #annotation_call;
+            #(let #bytes_names = ::wpp::WppField::as_bytes(&#param_names);)*
+
+            // ETW: gated by is_enabled (real-time trace session active)
+            {
+                let __wpp_kw_val: u64 = #provider_mod::#keyword_ident;
+                if #provider_mod::STATE.is_enabled(#level_expr, __wpp_kw_val) {
+                    let __wpp_evt_desc = ::wpp::etw::EVENT_DESCRIPTOR {
+                        Id: __wpp_event_id, Version: 0, Channel: 0, Level: #level_expr,
+                        Opcode: 0, Task: 0, Keyword: #provider_mod::#keyword_ident,
+                    };
+
+                    let __wpp_data = [
+                        #decode_descriptor,
+                        #(#data_descriptors),*
+                    ];
+
+                    unsafe {
+                        ::wpp::etw::write(
+                            #provider_mod::STATE.reg_handle(),
+                            &__wpp_evt_desc,
+                            #total_desc_count,
+                            __wpp_data.as_ptr(),
+                        );
+                    }
+                }
+            }
+
+            #ifr_trace
+        }}
+    } else {
+        quote_spanned! { format_span => {
+            #annotation_call
+            #decode_guid_const
+
+            // ETW: gated by is_enabled (real-time trace session active)
+            {
+                let __wpp_kw_val: u64 = #provider_mod::#keyword_ident;
+                if #provider_mod::STATE.is_enabled(#level_expr, __wpp_kw_val) {
+                    let __wpp_evt_desc = ::wpp::etw::EVENT_DESCRIPTOR {
+                        Id: #event_id_lit, Version: 0, Channel: 0, Level: #level_expr,
+                        Opcode: 0, Task: 0, Keyword: #provider_mod::#keyword_ident,
+                    };
+
+                    // Only the leading decode-GUID descriptor is sent (no fields).
+                    let __wpp_data = [
+                        #decode_descriptor,
+                    ];
+
+                    unsafe {
+                        ::wpp::etw::write(
+                            #provider_mod::STATE.reg_handle(),
+                            &__wpp_evt_desc,
+                            1,
+                            __wpp_data.as_ptr(),
+                        );
+                    }
+                }
+            }
+
+            #ifr_trace
+        }}
+    };
+    Ok(output)
 }
 
-fn generate_for_module(parsed: TraceImplInput, module_key: &str, line: usize) -> Result<TokenStream> {
+fn generate_for_module(parsed: TraceInput, module_key: &str, line: usize) -> Result<TokenStream> {
     let provider_mod = &parsed.provider_mod;
     let ifr_state = &parsed.ifr_state;
     let provider_name = &parsed.provider_name;
@@ -839,7 +1089,7 @@ mod tests {
 
     #[test]
     fn parse_rejects_invalid_provider_guid() {
-        let result = syn::parse_str::<TraceImplInput>(
+        let result = syn::parse_str::<TraceInput>(
             r#"@provider_mod crate::SampleDriver,
                @ifr_state crate::__wpp_ifr::STATE,
                @provider_name "SampleDriver",

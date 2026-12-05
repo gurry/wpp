@@ -6,7 +6,7 @@
 
 mod control_guids;
 mod field;
-mod trace_impl;
+mod trace;
 
 use proc_macro::TokenStream;
 
@@ -52,8 +52,8 @@ pub fn wpp_control_guids(input: TokenStream) -> TokenStream {
 /// Internal proc macro called by the generated `trace!` macro.
 #[doc(hidden)]
 #[proc_macro]
-pub fn __wpp_trace_impl(input: TokenStream) -> TokenStream {
-    match trace_impl::generate(input.into()) {
+pub fn trace(input: TokenStream) -> TokenStream {
+    match trace::generate(input.into()) {
         Ok(tokens) => tokens.into(),
         Err(err) => err.to_compile_error().into(),
     }
