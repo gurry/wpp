@@ -18,7 +18,7 @@ pub mod provider;
 
 pub use field::{IntoWppField, WppField};
 pub use ifr::IFRState;
-pub use provider::ProviderState;
+pub use provider::{ProviderState, Level, Keyword};
 pub use wpp_macros::{__wpp_trace_impl, WppField, wpp_control_guids};
 
 /// GUID layout matching the Windows GUID structure.

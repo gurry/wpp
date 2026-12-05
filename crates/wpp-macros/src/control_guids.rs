@@ -41,6 +41,19 @@ pub struct Guid {
     pub d4: [u8; 8],
 }
 
+impl Guid {
+    fn to_canonical_string(&self) -> String {
+        let Self { d1, d2, d3, d4 } = self;
+
+        format!(
+            "{d1:08x}-{d2:04x}-{d3:04x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+            d4[0], d4[1],
+            d4[2], d4[3], d4[4], d4[5], d4[6], d4[7]
+        )
+    }
+}
+
+
 fn parse_providers(input: ParseStream) -> Result<Vec<Provider>> {
     let mut providers = Vec::new();
 
@@ -193,12 +206,10 @@ pub fn generate(input: TokenStream) -> Result<TokenStream> {
 
     output.extend(generate_control_guid_array(&providers));
 
-    for (idx, provider) in providers.iter().enumerate() {
-        output.extend(generate_provider_module(provider, idx));
+    for provider in &providers {
+        output.extend(generate_provider_module(provider));
     }
 
-    output.extend(generate_unified_trace_macro(&providers));
-    output.extend(generate_level_macro());
     output.extend(generate_lifecycle_module(&providers));
 
     if cfg!(feature = "ifr") {
@@ -243,41 +254,44 @@ fn generate_control_guid_array(providers: &[Provider]) -> TokenStream {
     }
 }
 
-fn generate_provider_module(p: &Provider, idx: usize) -> TokenStream {
-    let mod_name = &p.name.token;
+fn generate_provider_module(p: &Provider) -> TokenStream {
+    let provider_name = &p.name.token;
+    
+    let Guid { d1, d2, d3, d4 } = &p.control_guid.guid;
+    let guid_str = p.control_guid.guid.to_canonical_string();
 
-    let kw_consts: Vec<TokenStream> = p
-        .keywords
-        .iter()
-        .map(|kw| {
-            let name = &kw.token;
-            let value = 1u64 << kw.bit_pos;
-            quote! { #[allow(non_upper_case_globals)] pub const #name: u64 = #value; }
-        })
-        .collect();
-
-    let provider_name_str = &p.name.name_str;
-    let guid_str = &p.control_guid.guid_str;
-    // TMC annotation lists each flag by name only (no bit suffix).
-    let kw_annotation_strings: Vec<String> =
-        p.keywords.iter().map(|kw| kw.token.to_string()).collect();
-
-    let cb_index_lit = proc_macro2::Literal::usize_unsuffixed(idx);
+    let keyword_tokens = p.keywords.iter().map(|kw| &kw.token);
+    let keyword_tokens2 = keyword_tokens.clone();
+    let keyword_bit_positions = p.keywords.iter().map(|kw| kw.bit_pos as u32);
+    let provider_ifr_state = cfg!(feature = "ifr").then(|| {
+            quote! {
+                const PROVIDER_IFR_STATE: &'static ::wpp::IFRState =
+                    &super::super::__wpp_ifr::STATE;
+            }
+        });
 
     quote! {
         #[allow(non_snake_case)]
-        pub mod #mod_name {
-            /// Reference to this provider's control GUID in the global array.
-            #[inline]
-            pub fn control_guid() -> &'static ::wpp::GUID {
-                &super::WPP_CONTROL_GUIDS[CB_INDEX]
-            }
-            /// Index of this provider's control block in the IFR CB array.
-            pub const CB_INDEX: usize = #cb_index_lit;
-            #(#kw_consts)*
-            #[doc(hidden)]
-            pub const __WPP_NO_KEYWORD: u64 = 0;
+        pub mod #provider_name {
             pub static STATE: ::wpp::ProviderState = ::wpp::ProviderState::new();
+            pub const CONTROL_GUID: ::wpp::GUID =
+                ::wpp::GUID { data1: #d1, data2: #d2, data3: #d3, data4: [#(#d4),*] };
+
+            pub mod keywords {
+                #(
+                    #[allow(non_camel_case_types)]
+                    pub struct #keyword_tokens;
+
+                    impl ::wpp::Keyword for #keyword_tokens {
+                        const NAME: &'static str = stringify!(#keyword_tokens);
+                        const BIT_POS: u32 = #keyword_bit_positions;
+                        const PROVIDER_NAME: &'static str = stringify!(#provider_name);
+                        const PROVIDER_CONTROL_GUID: ::wpp::GUID = super::CONTROL_GUID;
+                        const PROVIDER_ETW_STATE: &'static ::wpp::ProviderState = &super::STATE;
+                        #provider_ifr_state
+                    }
+                )*
+            }
 
             /// Initializes this provider: emits PDB annotation and registers
             /// with ETW.
@@ -292,8 +306,8 @@ fn generate_provider_module(p: &Provider, idx: usize) -> TokenStream {
                 struct Args;
                 impl ::core::os::windows::CodeViewAnnotationArgs for Args {
                     const ARGS: &'static [&'static str] = &[
-                        "TMC:", #guid_str, #provider_name_str,
-                        #(#kw_annotation_strings),*
+                        "TMC:", #guid_str, stringify!(#provider_name),
+                        #(stringify!(#keyword_tokens2)),*
                     ];
                 }
                 // Emit this provider's `TMC:` control-GUID annotation (control
@@ -310,6 +324,7 @@ fn generate_provider_module(p: &Provider, idx: usize) -> TokenStream {
                 ).is_err() {
                     return;
                 }
+
                 // TODO: [P2] Handle registration error here.
                 let (_, handle) = unsafe { ::wpp::etw::register(
                     control_guid(),
@@ -361,7 +376,7 @@ fn generate_unified_trace_macro(providers: &[Provider]) -> TokenStream {
     for provider in providers {
         let mod_name = &provider.name.token;
         let provider_name_str = &provider.name.name_str;
-        let guid_str = &provider.control_guid.guid_str;
+        let guid_str = provider.control_guid.guid.to_canonical_string();
 
         for kw in &provider.keywords {
             let kw_name = &kw.token;
@@ -390,7 +405,7 @@ fn generate_unified_trace_macro(providers: &[Provider]) -> TokenStream {
     if let Some(first) = providers.first() {
         let mod_name = &first.name.token;
         let provider_name_str = &first.name.name_str;
-        let guid_str = &first.control_guid.guid_str;
+        let guid_str = first.control_guid.guid.to_canonical_string();
 
         arms.push(quote! {
             (#dollar level:ident, #dollar fmt:literal #dollar(, #dollar arg:expr)*) => {{
@@ -413,18 +428,6 @@ fn generate_unified_trace_macro(providers: &[Provider]) -> TokenStream {
     quote! {
         macro_rules! trace {
             #(#arms)*
-        }
-    }
-}
-
-fn generate_level_macro() -> TokenStream {
-    quote! {
-        macro_rules! __wpp_level_to_u8 {
-            (CRITICAL) => { 1u8 };
-            (ERROR)    => { 2u8 };
-            (WARNING)  => { 3u8 };
-            (INFO)     => { 4u8 };
-            (VERBOSE)  => { 5u8 };
         }
     }
 }

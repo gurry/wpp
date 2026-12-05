@@ -4,10 +4,48 @@
 //! Runtime state for ETW providers.
 
 use core::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use crate::GUID;
 
 pub const UNINITIALIZED: u8 = 0;
 pub const INITIALIZING: u8 = 1;
 pub const INITIALIZED: u8 = 2;
+
+/// The verbosity level of a trace message
+pub enum Level {
+    Critical = 1,
+    Error = 2,
+    Warning = 3,
+    Information = 4,
+    Verbose = 5,
+}
+
+/// A trait representing a WPP keyword
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a WPP trace keyword",
+    label = "expected a keyword declared in `wpp_control_guids!`",
+)]
+pub trait Keyword {
+    /// Name of the keyword
+    const NAME: &'static str;
+
+    /// Bit position of the keyword within the provider's keyword mask
+    /// Only the lower 32 bits are valid for the keyword mask
+    const BIT_POS: u32;
+
+    /// The name of the associated provider
+    const PROVIDER_NAME: &'static str;
+
+    /// The control GUID of the associated provider
+    const PROVIDER_CONTROL_GUID: GUID;
+
+    /// The ETW state of the associated provider
+    const PROVIDER_ETW_STATE: &'static ProviderState;
+
+    /// The IFR state of the associated provider
+    #[cfg(feature = "ifr")]
+    const PROVIDER_IFR_STATE: &'static crate::IFRState;
+}
 
 /// Runtime state for a single ETW provider.
 ///
@@ -65,7 +103,7 @@ impl ProviderState {
 /// Must only be passed to `EtwRegister` as the enable callback.
 /// `callback_context` must point to a valid `ProviderState`.
 pub unsafe extern "system" fn enable_callback(
-    _source_id: *const crate::GUID,
+    _source_id: *const GUID,
     control_code: u32,
     level: u8,
     match_any_keyword: u64,
