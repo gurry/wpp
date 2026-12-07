@@ -25,9 +25,6 @@ pub struct IFRState {
     pub init_state: AtomicU8,
 }
 
-// SAFETY: All fields are atomic — concurrent access is safe.
-unsafe impl Sync for IFRState {}
-
 impl IFRState {
     pub const fn new() -> Self {
         Self {

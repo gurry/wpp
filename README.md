@@ -7,7 +7,7 @@ WPP software tracing for Rust Windows drivers.
 * [wpp](./crates/wpp): `no_std` tracing runtime, ETW bindings, field encoding, and
   kernel-mode Inflight Trace Recorder (IFR) support. Re-exports the tracing macros.
 * [wpp-macros](./crates/wpp-macros): `wpp_control_guids!`, `WppField`, and the
-  implementation of the generated `trace!` macro.
+  `trace!` macro.
 
 The `kernel_mode` feature selects kernel ETW APIs and IFR support. Without this
 feature, the runtime uses user-mode ETW APIs from `onecore_apiset`, and the
@@ -19,7 +19,7 @@ crates themselves does not require that feature gate. Linking a kernel-mode
 driver still requires its usual WDK build environment.
 
 Control GUIDs passed to `wpp_control_guids!` must be quoted string literals,
-for example `MyProvider "84bdb2e9-829e-41b3-b891-02f454bc2bd7" { GENERAL }`.
+for example `MyProvider "84bdb2e9-829e-41b3-b891-02f454bc2bd7" { General }`.
 
 ## Examples
 

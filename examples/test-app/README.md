@@ -5,12 +5,12 @@ IFR is kernel-mode only, so this app does not enable the `kernel_mode` feature
 of `wpp`.
 
 It traces literals, variables, C strings, booleans, custom enums (via
-`#[derive(wpp::WppField)]`), generic values, and a message without a keyword.
+`#[derive(wpp::WppField)]`) and generic values.
 
 | Provider | Control GUID | Keywords |
 |---|---|---|
-| `UserModeApp` | `34746ee9-2982-4967-aac1-fece7a3dfc3c` | `GENERAL`, `LITERALS`, `VARIABLES`, `WDF_TYPES`, `ENUMS`, `WORK` |
-| `SecondProvider` | `c5a04b92-0ed8-45ec-9732-aa27fdc95e45` | `GENERICS`, `DEFAULT` |
+| `TestApp` | `34746ee9-2982-4967-aac1-fece7a3dfc3c` | `General`, `Literals`, `Variables`, `WdfTypes`, `Enums`, `Work` |
+| `SecondProvider` | `c5a04b92-0ed8-45ec-9732-aa27fdc95e45` | `Generics`, `Default` |
 
 Control GUIDs in `wpp_control_guids!` must be quoted string literals.
 

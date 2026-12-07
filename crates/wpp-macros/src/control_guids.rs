@@ -11,35 +11,47 @@ use syn::{
     Ident, LitStr, Result, Token, braced, parse::{ParseStream, Parser}, punctuated::Punctuated,
 };
 
-pub struct Provider {
-    pub name: ProviderName,
-    pub control_guid: ControlGuid,
-    pub keywords: Vec<Keyword>,
+struct Provider {
+    name: ProviderName,
+    control_guid: ControlGuid,
+    keywords: Vec<Keyword>,
 }
 
-pub struct ProviderName {
-    pub name_str: String,
-    pub token: Ident,
+struct ProviderName {
+    name_str: String,
+    token: Ident,
 }
 
-pub struct ControlGuid {
-    pub guid: Guid,
-    pub guid_str: String,
-    pub token: LitStr,
+struct ControlGuid {
+    guid: Guid,
+    token: LitStr,
 }
 
-pub struct Keyword {
-    pub token: Ident,
-    pub bit_pos: u8,
+struct Keyword {
+    token: Ident,
+    bit_pos: u8,
 }
 
 #[derive(Hash, Eq, PartialEq)]
-pub struct Guid {
-    pub d1: u32,
-    pub d2: u16,
-    pub d3: u16,
-    pub d4: [u8; 8],
+struct Guid {
+    d1: u32,
+    d2: u16,
+    d3: u16,
+    d4: [u8; 8],
 }
+
+impl Guid {
+    fn to_canonical_string(&self) -> String {
+        let Self { d1, d2, d3, d4 } = self;
+
+        format!(
+            "{d1:08x}-{d2:04x}-{d3:04x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+            d4[0], d4[1],
+            d4[2], d4[3], d4[4], d4[5], d4[6], d4[7]
+        )
+    }
+}
+
 
 fn parse_providers(input: ParseStream) -> Result<Vec<Provider>> {
     let mut providers = Vec::new();
@@ -101,6 +113,10 @@ fn parse_keywords(input: ParseStream) -> Result<Vec<Keyword>> {
     let content;
     braced!(content in input);
 
+    if content.is_empty() {
+        return Err(content.error("expected at least one keyword"));
+    }
+
     const MAX_KEYWORDS: usize = 32; // TMC records do not accept more than 32 keywords
     Punctuated::<Ident, Token![,]>::parse_terminated(&content)?
         .into_iter()
@@ -121,7 +137,7 @@ fn parse_keywords(input: ParseStream) -> Result<Vec<Keyword>> {
         .collect()
 }
 
-pub fn parse_control_guid(input: ParseStream) -> Result<ControlGuid> {
+fn parse_control_guid(input: ParseStream) -> Result<ControlGuid> {
     let token: LitStr = input.parse().map_err(|error| {
         syn::Error::new(
             error.span(),
@@ -129,19 +145,16 @@ pub fn parse_control_guid(input: ParseStream) -> Result<ControlGuid> {
         )
     })?;
 
-    let guid_str = token.value();
-
-    let guid = parse_guid(&guid_str)
+    let guid = parse_guid(&token.value())
         .map_err(|message| syn::Error::new(token.span(), message))?;
     
     Ok(ControlGuid {
         guid,
-        guid_str,
         token,
     })
 }
 
-pub fn parse_guid(guid_str: &str) -> std::result::Result<Guid, String> {
+fn parse_guid(guid_str: &str) -> std::result::Result<Guid, String> {
     let guid_str = guid_str.replace('-', "");
 
     if guid_str.len() != 32 {
@@ -191,14 +204,10 @@ pub fn generate(input: TokenStream) -> Result<TokenStream> {
 
     let mut output = TokenStream::new();
 
-    output.extend(generate_control_guid_array(&providers));
-
-    for (idx, provider) in providers.iter().enumerate() {
-        output.extend(generate_provider_module(provider, idx));
+    for provider in &providers {
+        output.extend(generate_provider_module(provider));
     }
 
-    output.extend(generate_unified_trace_macro(&providers));
-    output.extend(generate_level_macro());
     output.extend(generate_lifecycle_module(&providers));
 
     if cfg!(feature = "ifr") {
@@ -208,76 +217,55 @@ pub fn generate(input: TokenStream) -> Result<TokenStream> {
     Ok(output)
 }
 
-/// Generates a global static array of control GUIDs for all providers.
-///
-/// Each provider module references its GUID via
-/// `super::WPP_CONTROL_GUIDS[CB_INDEX]`.
-fn generate_control_guid_array(providers: &[Provider]) -> TokenStream {
-    let num_providers = providers.len();
-    let num_providers_lit = proc_macro2::Literal::usize_unsuffixed(num_providers);
+fn generate_provider_module(p: &Provider) -> TokenStream {
+    let provider_name = &p.name.token;
+    
+    let Guid { d1, d2, d3, d4 } = &p.control_guid.guid;
+    let guid_str = p.control_guid.guid.to_canonical_string();
 
-    let guid_elements: Vec<TokenStream> = providers
-        .iter()
-        .map(|p| {
-            let gp = &p.control_guid.guid;
-            let (d1, d2, d3) = (gp.d1, gp.d2, gp.d3);
-            let d4_tokens: Vec<TokenStream> = gp
-                .d4
-                .iter()
-                .map(|b| {
-                    let b = *b;
-                    quote!(#b)
-                })
-                .collect();
-            quote! {
-                ::wpp::GUID { data1: #d1, data2: #d2, data3: #d3, data4: [#(#d4_tokens),*] }
-            }
-        })
-        .collect();
+    let keyword_tokens: Vec<_> = p.keywords.iter().map(|kw| &kw.token).collect();
+    let keyword_bit_positions = p.keywords.iter().map(|kw| kw.bit_pos as u32);
+    let ifr_state_field = cfg!(feature = "ifr").then(|| {
+        quote! {
+            ifr_state: &super::__wpp_ifr::STATE,
+        }
+    });
 
     quote! {
-        /// Global static array of control GUIDs for all providers.
-        static WPP_CONTROL_GUIDS: [::wpp::GUID; #num_providers_lit] = [
-            #(#guid_elements),*
-        ];
-    }
-}
-
-fn generate_provider_module(p: &Provider, idx: usize) -> TokenStream {
-    let mod_name = &p.name.token;
-
-    let kw_consts: Vec<TokenStream> = p
-        .keywords
-        .iter()
-        .map(|kw| {
-            let name = &kw.token;
-            let value = 1u64 << kw.bit_pos;
-            quote! { #[allow(non_upper_case_globals)] pub const #name: u64 = #value; }
-        })
-        .collect();
-
-    let provider_name_str = &p.name.name_str;
-    let guid_str = &p.control_guid.guid_str;
-    // TMC annotation lists each flag by name only (no bit suffix).
-    let kw_annotation_strings: Vec<String> =
-        p.keywords.iter().map(|kw| kw.token.to_string()).collect();
-
-    let cb_index_lit = proc_macro2::Literal::usize_unsuffixed(idx);
-
-    quote! {
-        #[allow(non_snake_case)]
-        pub mod #mod_name {
-            /// Reference to this provider's control GUID in the global array.
-            #[inline]
-            pub fn control_guid() -> &'static ::wpp::GUID {
-                &super::WPP_CONTROL_GUIDS[CB_INDEX]
-            }
-            /// Index of this provider's control block in the IFR CB array.
-            pub const CB_INDEX: usize = #cb_index_lit;
-            #(#kw_consts)*
-            #[doc(hidden)]
-            pub const __WPP_NO_KEYWORD: u64 = 0;
+        #[allow(non_snake_case, missing_docs)]
+        pub mod #provider_name {
             pub static STATE: ::wpp::ProviderState = ::wpp::ProviderState::new();
+            pub const CONTROL_GUID: ::wpp::GUID =
+                ::wpp::GUID { data1: #d1, data2: #d2, data3: #d3, data4: [#(#d4),*] };
+
+            #[allow(non_camel_case_types)]
+            #[repr(u32)]
+            #[derive(Clone, Copy)]
+            pub enum Keyword {
+                #(
+                    #keyword_tokens = #keyword_bit_positions,
+                )*
+            }
+
+            #[doc(hidden)]
+            impl Keyword {
+                pub const fn info(self) -> ::wpp::KeywordInfo {
+                    ::wpp::KeywordInfo {
+                        name: match self {
+                            #(Self::#keyword_tokens => ::core::stringify!(#keyword_tokens),)*
+                        },
+                        bit_pos: self as u32,
+                        provider_name: ::core::stringify!(#provider_name),
+                        control_guid: CONTROL_GUID,
+                        etw_state: &STATE,
+                        #ifr_state_field
+                    }
+                }
+            }
+
+            // Needed for the custom diagnostic
+            impl ::wpp::Keyword for Keyword {
+            }
 
             /// Initializes this provider: emits PDB annotation and registers
             /// with ETW.
@@ -292,8 +280,8 @@ fn generate_provider_module(p: &Provider, idx: usize) -> TokenStream {
                 struct Args;
                 impl ::core::os::windows::CodeViewAnnotationArgs for Args {
                     const ARGS: &'static [&'static str] = &[
-                        "TMC:", #guid_str, #provider_name_str,
-                        #(#kw_annotation_strings),*
+                        "TMC:", #guid_str, ::core::stringify!(#provider_name),
+                        #(::core::stringify!(#keyword_tokens)),*
                     ];
                 }
                 // Emit this provider's `TMC:` control-GUID annotation (control
@@ -310,9 +298,10 @@ fn generate_provider_module(p: &Provider, idx: usize) -> TokenStream {
                 ).is_err() {
                     return;
                 }
+
                 // TODO: [P2] Handle registration error here.
                 let (_, handle) = unsafe { ::wpp::etw::register(
-                    control_guid(),
+                    &CONTROL_GUID,
                     ::core::option::Option::Some(::wpp::provider::enable_callback),
                     &STATE as *const ::wpp::ProviderState as *mut ::core::ffi::c_void,
                 ) };
@@ -345,86 +334,6 @@ fn generate_provider_module(p: &Provider, idx: usize) -> TokenStream {
                 let handle = STATE.reg_handle.swap(0, ::core::sync::atomic::Ordering::Relaxed);
                 if handle != 0 { unsafe { ::wpp::etw::unregister(handle) }; }
             }
-        }
-    }
-}
-
-/// Generates a single unified `trace!` macro with one arm per keyword.
-///
-/// Each keyword is matched literally and routes to the correct provider.
-/// A default arm (no keyword) routes to the first provider with keyword=0.
-fn generate_unified_trace_macro(providers: &[Provider]) -> TokenStream {
-    let dollar = proc_macro2::Punct::new('$', proc_macro2::Spacing::Alone);
-
-    // Build one arm per keyword across all providers
-    let mut arms: Vec<TokenStream> = Vec::new();
-    for provider in providers {
-        let mod_name = &provider.name.token;
-        let provider_name_str = &provider.name.name_str;
-        let guid_str = &provider.control_guid.guid_str;
-
-        for kw in &provider.keywords {
-            let kw_name = &kw.token;
-            arms.push(quote! {
-                (#dollar level:ident, #kw_name, #dollar fmt:literal #dollar(, #dollar arg:expr)*) => {{
-                    const __WPP_LEVEL: u8 = __wpp_level_to_u8!(#dollar level);
-                    // __wpp_trace_impl handles ETW (gated by is_enabled)
-                    // and IFR (gated by IFR state auto_log_context) independently.
-                    ::wpp::__wpp_trace_impl!(
-                        @provider_mod #dollar crate::#mod_name,
-                        @ifr_state #dollar crate::__wpp_ifr::STATE,
-                        @provider_name #provider_name_str,
-                        @guid #guid_str,
-                        @level __WPP_LEVEL,
-                        @level_name #dollar level,
-                        @keyword #kw_name,
-                        @fmt #dollar fmt
-                        #dollar(, #dollar arg)*
-                    );
-                }};
-            });
-        }
-    }
-
-    // Default arm: no keyword → first provider, keyword = 0
-    if let Some(first) = providers.first() {
-        let mod_name = &first.name.token;
-        let provider_name_str = &first.name.name_str;
-        let guid_str = &first.control_guid.guid_str;
-
-        arms.push(quote! {
-            (#dollar level:ident, #dollar fmt:literal #dollar(, #dollar arg:expr)*) => {{
-                const __WPP_LEVEL: u8 = __wpp_level_to_u8!(#dollar level);
-                ::wpp::__wpp_trace_impl!(
-                    @provider_mod #dollar crate::#mod_name,
-                    @ifr_state #dollar crate::__wpp_ifr::STATE,
-                    @provider_name #provider_name_str,
-                    @guid #guid_str,
-                    @level __WPP_LEVEL,
-                    @level_name #dollar level,
-                    @keyword __WPP_NO_KEYWORD,
-                    @fmt #dollar fmt
-                    #dollar(, #dollar arg)*
-                );
-            }};
-        });
-    }
-
-    quote! {
-        macro_rules! trace {
-            #(#arms)*
-        }
-    }
-}
-
-fn generate_level_macro() -> TokenStream {
-    quote! {
-        macro_rules! __wpp_level_to_u8 {
-            (CRITICAL) => { 1u8 };
-            (ERROR)    => { 2u8 };
-            (WARNING)  => { 3u8 };
-            (INFO)     => { 4u8 };
-            (VERBOSE)  => { 5u8 };
         }
     }
 }
@@ -544,6 +453,7 @@ fn generate_ifr_module(providers: &[Provider]) -> TokenStream {
     } else {
         TokenStream::new()
     };
+
     let num_controls = providers.len();
     let num_controls_lit = proc_macro2::Literal::usize_unsuffixed(num_controls);
 
@@ -556,21 +466,8 @@ fn generate_ifr_module(providers: &[Provider]) -> TokenStream {
         .max(1);
     let wpp_flag_len_lit = proc_macro2::Literal::usize_unsuffixed(wpp_flag_len);
 
-    // TMC codeview annotations for each provider
-    // let codeview_annotations: Vec<TokenStream> = providers
-    //     .iter()
-    //     .map(|p| {
-    //         let guid = &p.guid_str;
-    //         let provider_name = p.name.to_string();
-    //         let flags: Vec<String> = p.keywords.iter().map(|kw|
-    // kw.name.to_string()).collect();         quote! {
-    //             ::core::os::windows::codeview_annotation!("TMC:", #guid, #provider_name,
-    // #(#flags),*);         }
-    //     })
-    //     .collect();
-
     // Link Next pointers between control blocks
-    let link_statements: Vec<TokenStream> = (0..num_controls)
+    let link_statements= (0..num_controls)
         .map(|idx| {
             let idx_lit = proc_macro2::Literal::usize_unsuffixed(idx);
             let next_expr = if idx + 1 < num_controls {
@@ -589,34 +486,29 @@ fn generate_ifr_module(providers: &[Provider]) -> TokenStream {
                     control.Next = unsafe { #next_expr };
                 }
             }
-        })
-        .collect();
+        });
 
-    // Set ControlGuid on each CB from the global WPP_CONTROL_GUIDS array
-    let set_guid_statements: Vec<TokenStream> = (0..num_controls)
-        .map(|idx| {
+    let set_guid_statements = providers
+        .iter()
+        .enumerate()
+        .map(|(idx, p)| {
             let idx_lit = proc_macro2::Literal::usize_unsuffixed(idx);
+            let provider_name = &p.name.token;
             quote! {
                 unsafe {
                     (*get_cb(#idx_lit)).ControlGuid =
-                        &super::WPP_CONTROL_GUIDS[#idx_lit] as *const ::wpp::GUID;
+                        &super::#provider_name::CONTROL_GUID as *const ::wpp::GUID;
                 }
             }
-        })
-        .collect();
+        });
 
     quote! {
-        /// IFR (In-Flight Recorder) module — manages control blocks, IFR
-        /// lifecycle, and holds the shared `IFRState`.
-        #[allow(non_snake_case)]
+        #[doc(hidden)]
+        #[allow(non_snake_case, missing_docs)]
         pub mod __wpp_ifr {
-            // IFR globals — must live in the consuming crate (not in wpp lib
-            // crate) to avoid LTO bitcode errors with #[no_mangle] statics.
             #[unsafe(no_mangle)]
             static mut WPP_GLOBAL_Control: *mut ::wpp::ifr::WPP_PROJECT_CONTROL_BLOCK =
                 ::core::ptr::null_mut();
-
-            // ── Control block array types ────────────────────────────────────
 
             const WPP_FLAG_LEN: usize = #wpp_flag_len_lit;
             const CONTROLS_COUNT: usize = #num_controls_lit;
@@ -653,13 +545,7 @@ fn generate_ifr_module(providers: &[Provider]) -> TokenStream {
             }
 
             static MAIN_CB: ControlBlockArray = ControlBlockArray::new();
-
-            // ── IFR state ────────────────────────────────────────────────────
-
-            /// Shared IFR state holding the auto-log context for trace calls.
             pub static STATE: ::wpp::ifr::IFRState = ::wpp::ifr::IFRState::new();
-
-            // ── IFR functions ────────────────────────────────────────────────
 
             /// Returns a mutable pointer to the control block at `idx`.
             #[inline]
@@ -707,16 +593,12 @@ fn generate_ifr_module(providers: &[Provider]) -> TokenStream {
                     return;
                 }
 
-                // Emit TMC codeview annotations
-                // #(#codeview_annotations)*
-
                 // Link control block Next pointers
                 let __wpp_arr: &mut [CbType; CONTROLS_COUNT] =
                     unsafe { &mut *MAIN_CB.as_mut_ptr() };
                 let __wpp_base: *mut CbType = __wpp_arr.as_mut_ptr();
                 #(#link_statements)*
 
-                // Set ControlGuid on each CB from the global GUID array
                 #(#set_guid_statements)*
 
                 // Start IFR auto-log recording
@@ -779,8 +661,8 @@ mod tests {
     fn lifecycle_module_initializes_and_cleans_up_in_order() {
         let providers = parse_providers
             .parse2(quote! {
-                First "34746ee9-2982-4967-aac1-fece7a3dfc3c" { GENERAL }
-                Second "c5a04b92-0ed8-45ec-9732-aa27fdc95e45" { OTHER }
+                First "34746ee9-2982-4967-aac1-fece7a3dfc3c" { General }
+                Second "c5a04b92-0ed8-45ec-9732-aa27fdc95e45" { Other }
             })
             .unwrap();
         let module: syn::ItemMod = syn::parse2(generate_lifecycle_module(&providers)).unwrap();
@@ -851,7 +733,7 @@ mod tests {
     #[test]
     fn ifr_module_requires_ifr_feature() {
         let output = generate(quote! {
-            App "34746ee9-2982-4967-aac1-fece7a3dfc3c" { GENERAL }
+            App "34746ee9-2982-4967-aac1-fece7a3dfc3c" { General }
         })
         .unwrap();
         let file: syn::File = syn::parse2(output).unwrap();
@@ -879,7 +761,7 @@ mod tests {
     fn ifr_entry_points_share_raw_initialization() {
         let providers = parse_providers
             .parse2(quote! {
-                App "34746ee9-2982-4967-aac1-fece7a3dfc3c" { GENERAL }
+                App "34746ee9-2982-4967-aac1-fece7a3dfc3c" { General }
             })
             .unwrap();
         let module: syn::ItemMod = syn::parse2(generate_ifr_module(&providers)).unwrap();
@@ -933,7 +815,7 @@ mod tests {
         for name in ["wpp_tracing", "__wpp_ifr"] {
             let name = Ident::new(name, proc_macro2::Span::call_site());
             let error = generate(quote! {
-                #name "34746ee9-2982-4967-aac1-fece7a3dfc3c" { GENERAL }
+                #name "34746ee9-2982-4967-aac1-fece7a3dfc3c" { General }
             })
             .unwrap_err();
             assert!(
@@ -955,11 +837,11 @@ mod tests {
     #[test]
     fn quoted_guid_accepts_segments_rust_cannot_lex() {
         let input = quote! {
-            App "34746ee9-2982-4967-aac1-fece7a3dfc3c" { GENERAL }
+            App "34746ee9-2982-4967-aac1-fece7a3dfc3c" { General }
         };
         let provider = parse_provider.parse2(input).unwrap();
         assert_eq!(
-            provider.control_guid.guid_str,
+            provider.control_guid.token.value(),
             "34746ee9-2982-4967-aac1-fece7a3dfc3c"
         );
         assert_eq!(provider.control_guid.guid.d1, 0x34746EE9);
@@ -968,7 +850,7 @@ mod tests {
     #[test]
     fn unquoted_guid_is_rejected() {
         let input = quote! {
-            App cb94defb-592a-4509-8f2e-54f204929669 { GENERAL }
+            App cb94defb-592a-4509-8f2e-54f204929669 { General }
         };
         let error = parse_provider.parse2(input).err().unwrap();
         assert!(error.to_string().contains("expected a quoted GUID"));
@@ -977,7 +859,7 @@ mod tests {
     #[test]
     fn quoted_guid_with_whitespace_is_rejected() {
         let input = quote! {
-            App " 34746ee9-2982-4967-aac1-fece7a3dfc3c" { GENERAL }
+            App " 34746ee9-2982-4967-aac1-fece7a3dfc3c" { General }
         };
         let error = parse_provider.parse2(input).err().unwrap();
         assert!(error.to_string().contains("GUID must have 32 hex digits"));
@@ -986,7 +868,7 @@ mod tests {
     #[test]
     fn quoted_guid_is_validated() {
         let input = quote! {
-            App "34746ee9-2982-4967-aac1" { GENERAL }
+            App "34746ee9-2982-4967-aac1" { General }
         };
         let error = parse_provider.parse2(input).err().unwrap();
         assert!(error.to_string().contains("GUID must have 32 hex digits"));
@@ -995,7 +877,7 @@ mod tests {
     #[test]
     fn keywords_require_comma_separator() {
         let input = quote! {
-            App "34746ee9-2982-4967-aac1-fece7a3dfc3c" { GENERAL OTHER }
+            App "34746ee9-2982-4967-aac1-fece7a3dfc3c" { General Other }
         };
         let error = parse_provider.parse2(input).err().unwrap();
         assert!(error.to_string().contains("expected `,`"));
@@ -1005,12 +887,12 @@ mod tests {
     fn keywords_allow_optional_trailing_comma_and_assign_sequential_bits() {
         let without_trailing = parse_provider
             .parse2(quote! {
-                App "34746ee9-2982-4967-aac1-fece7a3dfc3c" { GENERAL, IO, CONFIG }
+                App "34746ee9-2982-4967-aac1-fece7a3dfc3c" { General, Io, Config }
             })
             .unwrap();
         let with_trailing = parse_provider
             .parse2(quote! {
-                App "34746ee9-2982-4967-aac1-fece7a3dfc3c" { GENERAL, IO, CONFIG, }
+                App "34746ee9-2982-4967-aac1-fece7a3dfc3c" { General, Io, Config, }
             })
             .unwrap();
 
@@ -1023,18 +905,28 @@ mod tests {
             assert_eq!(
                 pairs,
                 vec![
-                    ("GENERAL".to_string(), 0),
-                    ("IO".to_string(), 1),
-                    ("CONFIG".to_string(), 2),
+                    ("General".to_string(), 0),
+                    ("Io".to_string(), 1),
+                    ("Config".to_string(), 2),
                 ]
             );
         }
     }
 
     #[test]
+    fn empty_keyword_list_is_rejected() {
+        let input = quote! {
+            App "34746ee9-2982-4967-aac1-fece7a3dfc3c" {}
+        };
+
+        let error = parse_provider.parse2(input).err().unwrap();
+        assert!(error.to_string().contains("expected at least one keyword"));
+    }
+
+    #[test]
     fn keywords_reject_more_than_32() {
         let kws: Vec<Ident> = (0..33)
-            .map(|i| Ident::new(&format!("KW_{}", i), proc_macro2::Span::call_site()))
+            .map(|i| Ident::new(&format!("Kw{}", i), proc_macro2::Span::call_site()))
             .collect();
         let input = quote! {
             App "34746ee9-2982-4967-aac1-fece7a3dfc3c" { #(#kws),* }
@@ -1047,8 +939,8 @@ mod tests {
     fn duplicate_provider_names_are_rejected() {
         let error = parse_providers
             .parse2(quote! {
-                General "34746ee9-2982-4967-aac1-fece7a3dfc3c" { CORE }
-                General "c5a04b92-0ed8-45ec-9732-aa27fdc95e45" { IO }
+                General "34746ee9-2982-4967-aac1-fece7a3dfc3c" { Core }
+                General "c5a04b92-0ed8-45ec-9732-aa27fdc95e45" { Io }
             })
             .err()
             .unwrap();
@@ -1059,8 +951,8 @@ mod tests {
     fn provider_names_differing_only_in_case_are_allowed() {
         let providers = parse_providers
             .parse2(quote! {
-                General "34746ee9-2982-4967-aac1-fece7a3dfc3c" { CORE }
-                general "c5a04b92-0ed8-45ec-9732-aa27fdc95e45" { IO }
+                General "34746ee9-2982-4967-aac1-fece7a3dfc3c" { Core }
+                general "c5a04b92-0ed8-45ec-9732-aa27fdc95e45" { Io }
             })
             .unwrap();
         let names: Vec<&str> = providers.iter().map(|p| p.name.name_str.as_str()).collect();
@@ -1076,8 +968,8 @@ mod tests {
         ] {
             let error = parse_providers
                 .parse2(quote! {
-                    First "34746ee9-2982-4967-aac1-fece7a3dfc3c" { CORE }
-                    Second #second_guid { IO }
+                    First "34746ee9-2982-4967-aac1-fece7a3dfc3c" { Core }
+                    Second #second_guid { Io }
                 })
                 .err()
                 .unwrap();
@@ -1114,5 +1006,477 @@ mod tests {
             .collect();
         assert_eq!(kws, vec![("Core".to_string(), 0), ("core".to_string(), 1)]);
         assert_eq!(providers[1].keywords[0].token.to_string(), "CORE");
+    }
+
+    #[test]
+    fn generate_returns_correct_output() {
+        let input = quote! {
+            FirstProvider "34746ee9-2982-4967-aac1-fece7a3dfc3c" { General, Io }
+            SecondProvider "c5a04b92-0ed8-45ec-9732-aa27fdc95e45" { Data }
+        };
+
+        let output = generate(input).unwrap().to_string();
+
+        let expected_ifr_state_field = if cfg!(feature = "ifr") {
+            quote! {
+                ifr_state: &super::__wpp_ifr::STATE,
+            }
+        } else {
+            TokenStream::new()
+        };
+
+        let expected_ifr_init_driver_call = if cfg!(feature = "ifr") {
+            quote! { unsafe { super::__wpp_ifr::init_driver(driver_object, registry_path); } }
+        } else {
+            quote! { let _ = (driver_object, registry_path); }
+        };
+
+        let expected_ifr_init_app_call = if cfg!(feature = "ifr") {
+            quote! { unsafe { super::__wpp_ifr::init(); } }
+        } else {
+            TokenStream::new()
+        };
+
+        let expected_ifr_cleanup_call = if cfg!(feature = "ifr") {
+            quote! { unsafe { super::__wpp_ifr::cleanup(); } }
+        } else {
+            TokenStream::new()
+        };
+
+        let expected_app_init_func = if !cfg!(feature = "kernel_mode") {
+            quote! {
+                /// Initializes application tracing and, when enabled, IFR.
+                ///
+                /// # Safety
+                ///
+                /// Initialization and cleanup must be externally serialized.
+                /// Do not mix application and driver initialization in one active
+                /// lifecycle. Call `cleanup` before unloading the tracing code.
+                pub unsafe fn init() {
+                    #expected_ifr_init_app_call
+                    unsafe { init_providers(); }
+                }
+            }
+        } else {
+            TokenStream::new()
+        };
+
+        let expected_ifr_app_init_func = if !cfg!(feature = "kernel_mode") {
+            quote! {
+                /// Initializes application IFR without a driver context.
+                ///
+                /// # Safety
+                ///
+                /// Initialization and cleanup must be externally serialized.
+                /// Do not change context during an active tracing lifecycle.
+                #[doc(hidden)]
+                pub unsafe fn init() {
+                    unsafe { init_raw(::core::ptr::null_mut(), ::core::ptr::null()); }
+                }
+            }
+        } else {
+            TokenStream::new()
+        };
+
+        let expected_ifr_mod = if cfg!(feature = "ifr") {
+            quote! {
+                #[doc(hidden)]
+                #[allow(non_snake_case, missing_docs)]
+                pub mod __wpp_ifr {
+                    #[unsafe(no_mangle)]
+                    static mut WPP_GLOBAL_Control: *mut ::wpp::ifr::WPP_PROJECT_CONTROL_BLOCK =
+                        ::core::ptr::null_mut();
+
+                    const WPP_FLAG_LEN: usize = 1;
+                    const CONTROLS_COUNT: usize = 2;
+
+                    #[repr(C)]
+                    union CbType {
+                        Control: ::core::mem::ManuallyDrop<::wpp::ifr::WPP_TRACE_CONTROL_BLOCK>,
+                        ReserveSpace: [u8;
+                            ::core::mem::size_of::<::wpp::ifr::WPP_TRACE_CONTROL_BLOCK>()
+                                + ::core::mem::size_of::<u32>() * (WPP_FLAG_LEN - 1)],
+                    }
+
+                    #[repr(transparent)]
+                    struct ControlBlockArray(
+                        ::core::cell::UnsafeCell<[CbType; CONTROLS_COUNT]>,
+                    );
+
+                    unsafe impl ::core::marker::Sync for ControlBlockArray {}
+
+                    impl ControlBlockArray {
+                        const fn new() -> Self {
+                            const INIT: CbType = CbType {
+                                Control: ::core::mem::ManuallyDrop::new(
+                                    ::wpp::ifr::WPP_TRACE_CONTROL_BLOCK::new(
+                                        1 as u8,
+                                    ),
+                                ),
+                            };
+                            Self(::core::cell::UnsafeCell::new([INIT; CONTROLS_COUNT]))
+                        }
+                        fn as_mut_ptr(&self) -> *mut [CbType; CONTROLS_COUNT] {
+                            self.0.get()
+                        }
+                    }
+
+                    static MAIN_CB: ControlBlockArray = ControlBlockArray::new();
+                    pub static STATE: ::wpp::ifr::IFRState = ::wpp::ifr::IFRState::new();
+
+                    /// Returns a mutable pointer to the control block at `idx`.
+                    #[inline]
+                    fn get_cb(idx: usize) -> *mut ::wpp::ifr::WPP_TRACE_CONTROL_BLOCK {
+                        unsafe {
+                            (*MAIN_CB.as_mut_ptr())
+                                .as_mut_ptr()
+                                .add(idx)
+                                .cast::<::wpp::ifr::WPP_TRACE_CONTROL_BLOCK>()
+                        }
+                    }
+
+                    /// Initializes driver IFR using native context pointers.
+                    ///
+                    /// # Safety
+                    ///
+                    /// `driver_object` must be a non-null, valid native driver-object
+                    /// pointer for the selected mode and remain valid through cleanup.
+                    /// `registry_path` must be a non-null pointer to a valid native
+                    /// `UNICODE_STRING` descriptor, with its buffer valid throughout
+                    /// initialization. Pass native pointers, not framework wrapper
+                    /// addresses.
+                    /// Initialization and cleanup must be externally serialized.
+                    /// Do not change context during an active tracing lifecycle.
+                    #[doc(hidden)]
+                    pub unsafe fn init_driver(
+                        driver_object: *mut ::core::ffi::c_void,
+                        registry_path: *const ::core::ffi::c_void,
+                    ) {
+                        unsafe { init_raw(driver_object, registry_path); }
+                    }
+
+                    #expected_ifr_app_init_func
+
+                    unsafe fn init_raw(
+                        driver_obj: *mut ::core::ffi::c_void,
+                        reg_path: *const ::core::ffi::c_void,
+                    ) {
+                        if STATE.init_state.compare_exchange(
+                            ::wpp::ifr::UNINITIALIZED,
+                            ::wpp::ifr::INITIALIZING,
+                            ::core::sync::atomic::Ordering::Acquire,
+                            ::core::sync::atomic::Ordering::Relaxed,
+                        ).is_err() {
+                            return;
+                        }
+
+                        let __wpp_arr: &mut [CbType; CONTROLS_COUNT] =
+                            unsafe { &mut *MAIN_CB.as_mut_ptr() };
+                        let __wpp_base: *mut CbType = __wpp_arr.as_mut_ptr();
+                        {
+                            let control = unsafe { &mut *__wpp_arr[0].Control };
+                            control.Next = unsafe {
+                                __wpp_base.add(1)
+                                    .cast::<::wpp::ifr::WPP_TRACE_CONTROL_BLOCK>()
+                                    as *const ::wpp::ifr::WPP_TRACE_CONTROL_BLOCK
+                            };
+                        }
+                        {
+                            let control = unsafe { &mut *__wpp_arr[1].Control };
+                            control.Next = unsafe { ::core::ptr::null() };
+                        }
+
+                        unsafe {
+                            (*get_cb(0)).ControlGuid =
+                                &super::FirstProvider::CONTROL_GUID as *const ::wpp::GUID;
+                        }
+                        unsafe {
+                            (*get_cb(1)).ControlGuid =
+                                &super::SecondProvider::CONTROL_GUID as *const ::wpp::GUID;
+                        }
+
+                        let cb_ptr = unsafe {
+                            (*MAIN_CB.as_mut_ptr())
+                                .as_mut_ptr()
+                                .cast::<::wpp::ifr::WPP_PROJECT_CONTROL_BLOCK>()
+                        };
+
+                        unsafe {
+                            ::wpp::ifr::start_ifr(
+                                cb_ptr,
+                                driver_obj,
+                                reg_path,
+                                &STATE,
+                                &raw mut WPP_GLOBAL_Control,
+                            );
+                        }
+
+                        STATE.init_state.store(
+                            ::wpp::ifr::INITIALIZED,
+                            ::core::sync::atomic::Ordering::Release,
+                        );
+                    }
+
+                    /// Stops IFR tracing and clears the auto-log context.
+                    ///
+                    /// # Safety
+                    ///
+                    /// All tracing callers must have stopped. Initialization and
+                    /// cleanup must be externally serialized, and the driver object
+                    /// supplied at initialization must still be valid.
+                    #[doc(hidden)]
+                    pub unsafe fn cleanup() {
+                        if STATE.init_state.compare_exchange(
+                            ::wpp::ifr::INITIALIZED,
+                            ::wpp::ifr::UNINITIALIZED,
+                            ::core::sync::atomic::Ordering::Acquire,
+                            ::core::sync::atomic::Ordering::Relaxed,
+                        ).is_err() {
+                            return;
+                        }
+                        unsafe {
+                            ::wpp::ifr::stop_ifr(
+                                &STATE,
+                                &raw mut WPP_GLOBAL_Control,
+                            );
+                        }
+                    }
+                }
+            }
+        } else {
+            TokenStream::new()
+        };
+
+        let expected = quote! {
+            #[allow(non_snake_case, missing_docs)]
+            pub mod FirstProvider {
+                pub static STATE: ::wpp::ProviderState = ::wpp::ProviderState::new();
+                pub const CONTROL_GUID: ::wpp::GUID = ::wpp::GUID {
+                    data1: 880045801u32,
+                    data2: 10626u16,
+                    data3: 18791u16,
+                    data4: [170u8, 193u8, 254u8, 206u8, 122u8, 61u8, 252u8, 60u8]
+                };
+
+                #[allow(non_camel_case_types)]
+                #[repr(u32)]
+                #[derive(Clone, Copy)]
+                pub enum Keyword {
+                    General = 0u32,
+                    Io = 1u32,
+                }
+
+                #[doc(hidden)]
+                impl Keyword {
+                    pub const fn info(self) -> ::wpp::KeywordInfo {
+                        ::wpp::KeywordInfo {
+                            name: match self {
+                                Self::General => ::core::stringify!(General),
+                                Self::Io => ::core::stringify!(Io),
+                            },
+                            bit_pos: self as u32,
+                            provider_name: ::core::stringify!(FirstProvider),
+                            control_guid: CONTROL_GUID,
+                            etw_state: &STATE,
+                            #expected_ifr_state_field
+                        }
+                    }
+                }
+
+                impl ::wpp::Keyword for Keyword {}
+
+                /// Initializes this provider: emits PDB annotation and registers
+                /// with ETW.
+                ///
+                /// # Safety
+                ///
+                /// When the `ifr` feature is enabled, IFR must already have been
+                /// initialized through the generated `wpp_tracing` module.
+                /// The caller must ensure `clean_up()` is called before the
+                /// module containing this provider is unloaded.
+                pub unsafe fn init() {
+                    struct Args;
+                    impl ::core::os::windows::CodeViewAnnotationArgs for Args {
+                        const ARGS: &'static [&'static str] = &[
+                            "TMC:", "34746ee9-2982-4967-aac1-fece7a3dfc3c", ::core::stringify!(FirstProvider),
+                            ::core::stringify!(General), ::core::stringify!(Io)
+                        ];
+                    }
+                    ::core::os::windows::codeview_annotation::<Args>();
+                    if STATE.init_state.compare_exchange(
+                        ::wpp::provider::UNINITIALIZED,
+                        ::wpp::provider::INITIALIZING,
+                        ::core::sync::atomic::Ordering::Acquire,
+                        ::core::sync::atomic::Ordering::Relaxed,
+                    ).is_err() {
+                        return;
+                    }
+                    let (_, handle) = unsafe { ::wpp::etw::register(
+                        &CONTROL_GUID,
+                        ::core::option::Option::Some(::wpp::provider::enable_callback),
+                        &STATE as *const ::wpp::ProviderState as *mut ::core::ffi::c_void,
+                    ) };
+                    STATE.reg_handle.store(handle, ::core::sync::atomic::Ordering::Relaxed);
+                    unsafe { ::wpp::etw::enable_modern_wpp(handle) };
+                    STATE.init_state.store(
+                        ::wpp::provider::INITIALIZED,
+                        ::core::sync::atomic::Ordering::Release,
+                    );
+                }
+
+                pub fn clean_up() {
+                    if STATE.init_state.compare_exchange(
+                        ::wpp::provider::INITIALIZED,
+                        ::wpp::provider::UNINITIALIZED,
+                        ::core::sync::atomic::Ordering::Acquire,
+                        ::core::sync::atomic::Ordering::Relaxed,
+                    ).is_err() {
+                        return;
+                    }
+                    STATE.enabled_level.store(0, ::core::sync::atomic::Ordering::Relaxed);
+                    STATE.enabled_keywords.store(0, ::core::sync::atomic::Ordering::Relaxed);
+                    let handle = STATE.reg_handle.swap(0, ::core::sync::atomic::Ordering::Relaxed);
+                    if handle != 0 { unsafe { ::wpp::etw::unregister(handle) }; }
+                }
+            }
+
+            #[allow(non_snake_case, missing_docs)]
+            pub mod SecondProvider {
+                pub static STATE: ::wpp::ProviderState = ::wpp::ProviderState::new();
+                pub const CONTROL_GUID: ::wpp::GUID = ::wpp::GUID {
+                    data1: 3315616658u32,
+                    data2: 3800u16,
+                    data3: 17900u16,
+                    data4: [151u8, 50u8, 170u8, 39u8, 253u8, 201u8, 94u8, 69u8]
+                };
+
+                #[allow(non_camel_case_types)]
+                #[repr(u32)]
+                #[derive(Clone, Copy)]
+                pub enum Keyword {
+                    Data = 0u32,
+                }
+
+                #[doc(hidden)]
+                impl Keyword {
+                    pub const fn info(self) -> ::wpp::KeywordInfo {
+                        ::wpp::KeywordInfo {
+                            name: match self {
+                                Self::Data => ::core::stringify!(Data),
+                            },
+                            bit_pos: self as u32,
+                            provider_name: ::core::stringify!(SecondProvider),
+                            control_guid: CONTROL_GUID,
+                            etw_state: &STATE,
+                            #expected_ifr_state_field
+                        }
+                    }
+                }
+
+                impl ::wpp::Keyword for Keyword {}
+
+                /// Initializes this provider: emits PDB annotation and registers
+                /// with ETW.
+                ///
+                /// # Safety
+                ///
+                /// When the `ifr` feature is enabled, IFR must already have been
+                /// initialized through the generated `wpp_tracing` module.
+                /// The caller must ensure `clean_up()` is called before the
+                /// module containing this provider is unloaded.
+                pub unsafe fn init() {
+                    struct Args;
+                    impl ::core::os::windows::CodeViewAnnotationArgs for Args {
+                        const ARGS: &'static [&'static str] = &[
+                            "TMC:", "c5a04b92-0ed8-45ec-9732-aa27fdc95e45", ::core::stringify!(SecondProvider),
+                            ::core::stringify!(Data)
+                        ];
+                    }
+                    ::core::os::windows::codeview_annotation::<Args>();
+                    if STATE.init_state.compare_exchange(
+                        ::wpp::provider::UNINITIALIZED,
+                        ::wpp::provider::INITIALIZING,
+                        ::core::sync::atomic::Ordering::Acquire,
+                        ::core::sync::atomic::Ordering::Relaxed,
+                    ).is_err() {
+                        return;
+                    }
+                    let (_, handle) = unsafe { ::wpp::etw::register(
+                        &CONTROL_GUID,
+                        ::core::option::Option::Some(::wpp::provider::enable_callback),
+                        &STATE as *const ::wpp::ProviderState as *mut ::core::ffi::c_void,
+                    ) };
+                    STATE.reg_handle.store(handle, ::core::sync::atomic::Ordering::Relaxed);
+                    unsafe { ::wpp::etw::enable_modern_wpp(handle) };
+                    STATE.init_state.store(
+                        ::wpp::provider::INITIALIZED,
+                        ::core::sync::atomic::Ordering::Release,
+                    );
+                }
+
+                pub fn clean_up() {
+                    if STATE.init_state.compare_exchange(
+                        ::wpp::provider::INITIALIZED,
+                        ::wpp::provider::UNINITIALIZED,
+                        ::core::sync::atomic::Ordering::Acquire,
+                        ::core::sync::atomic::Ordering::Relaxed,
+                    ).is_err() {
+                        return;
+                    }
+                    STATE.enabled_level.store(0, ::core::sync::atomic::Ordering::Relaxed);
+                    STATE.enabled_keywords.store(0, ::core::sync::atomic::Ordering::Relaxed);
+                    let handle = STATE.reg_handle.swap(0, ::core::sync::atomic::Ordering::Relaxed);
+                    if handle != 0 { unsafe { ::wpp::etw::unregister(handle) }; }
+                }
+            }
+
+            /// Lifecycle operations for all providers declared by `wpp_control_guids!`.
+            pub mod wpp_tracing {
+                /// Initializes driver tracing and, when enabled, IFR.
+                ///
+                /// # Safety
+                ///
+                /// `driver_object` must be a non-null, valid native driver-object
+                /// pointer for the selected mode and remain valid until cleanup.
+                /// `registry_path` must be a non-null pointer to a valid native
+                /// `UNICODE_STRING` descriptor, with its buffer valid throughout
+                /// initialization. Pass native pointers, not framework wrapper
+                /// addresses. Initialization and cleanup must be externally
+                /// serialized; do not change context during an active lifecycle.
+                /// Call `cleanup` before unloading the tracing code.
+                pub unsafe fn init_driver(
+                    driver_object: *mut ::core::ffi::c_void,
+                    registry_path: *const ::core::ffi::c_void,
+                ) {
+                    #expected_ifr_init_driver_call
+                    unsafe { init_providers(); }
+                }
+
+                #expected_app_init_func
+
+                unsafe fn init_providers() {
+                    unsafe { super::FirstProvider::init(); }
+                    unsafe { super::SecondProvider::init(); }
+                }
+
+                /// Cleans up all providers in reverse order, then IFR when enabled.
+                ///
+                /// # Safety
+                ///
+                /// All tracing callers must have stopped, and no initialization or
+                /// other cleanup may run concurrently. The driver object supplied
+                /// at initialization must still be valid.
+                pub unsafe fn cleanup() {
+                    super::SecondProvider::clean_up();
+                    super::FirstProvider::clean_up();
+                    #expected_ifr_cleanup_call
+                }
+            }
+
+            #expected_ifr_mod
+        }
+        .to_string();
+
+        assert_eq!(output, expected);
     }
 }
