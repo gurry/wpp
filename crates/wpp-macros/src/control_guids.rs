@@ -8,7 +8,13 @@ use std::{collections::HashSet, hash::Hash};
 use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{
-    Ident, LitStr, Result, Token, braced, parse::{ParseStream, Parser}, punctuated::Punctuated,
+    Ident,
+    LitStr,
+    Result,
+    Token,
+    braced,
+    parse::{ParseStream, Parser},
+    punctuated::Punctuated,
 };
 
 struct Provider {
@@ -46,12 +52,10 @@ impl Guid {
 
         format!(
             "{d1:08x}-{d2:04x}-{d3:04x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-            d4[0], d4[1],
-            d4[2], d4[3], d4[4], d4[5], d4[6], d4[7]
+            d4[0], d4[1], d4[2], d4[3], d4[4], d4[5], d4[6], d4[7]
         )
     }
 }
-
 
 fn parse_providers(input: ParseStream) -> Result<Vec<Provider>> {
     let mut providers = Vec::new();
@@ -145,13 +149,10 @@ fn parse_control_guid(input: ParseStream) -> Result<ControlGuid> {
         )
     })?;
 
-    let guid = parse_guid(&token.value())
-        .map_err(|message| syn::Error::new(token.span(), message))?;
-    
-    Ok(ControlGuid {
-        guid,
-        token,
-    })
+    let guid =
+        parse_guid(&token.value()).map_err(|message| syn::Error::new(token.span(), message))?;
+
+    Ok(ControlGuid { guid, token })
 }
 
 fn parse_guid(guid_str: &str) -> std::result::Result<Guid, String> {
@@ -193,8 +194,7 @@ where
     let (lower, _) = iter.size_hint();
     let mut seen = HashSet::with_capacity(lower);
 
-    iter.enumerate()
-        .position(|(_, item)| !seen.insert(item))
+    iter.enumerate().position(|(_, item)| !seen.insert(item))
 }
 
 // ─── Code generation ────────────────────────────────────────────────────────
@@ -219,7 +219,7 @@ pub fn generate(input: TokenStream) -> Result<TokenStream> {
 
 fn generate_provider_module(p: &Provider) -> TokenStream {
     let provider_name = &p.name.token;
-    
+
     let Guid { d1, d2, d3, d4 } = &p.control_guid.guid;
     let guid_str = p.control_guid.guid.to_canonical_string();
 
@@ -432,7 +432,7 @@ fn generate_lifecycle_module(providers: &[Provider]) -> TokenStream {
 ///
 /// - `WPP_GLOBAL_Control` / `WPP_RECORDER_INITIALIZED` (`#[no_mangle]` statics)
 /// - Control block array and helper types
-/// - `STATE: IFRState` — holds auto-log context for trace calls
+/// - `STATE: IfrState` — holds auto-log context for trace calls
 /// - `init_driver(driver_object, registry_path)` — starts driver IFR
 /// - `init()` — starts application IFR in user mode
 /// - `cleanup()` — stops IFR tracing
@@ -467,40 +467,36 @@ fn generate_ifr_module(providers: &[Provider]) -> TokenStream {
     let wpp_flag_len_lit = proc_macro2::Literal::usize_unsuffixed(wpp_flag_len);
 
     // Link Next pointers between control blocks
-    let link_statements= (0..num_controls)
-        .map(|idx| {
-            let idx_lit = proc_macro2::Literal::usize_unsuffixed(idx);
-            let next_expr = if idx + 1 < num_controls {
-                let next_idx = proc_macro2::Literal::usize_unsuffixed(idx + 1);
-                quote! {
-                    __wpp_base.add(#next_idx)
-                        .cast::<::wpp::ifr::WPP_TRACE_CONTROL_BLOCK>()
-                        as *const ::wpp::ifr::WPP_TRACE_CONTROL_BLOCK
-                }
-            } else {
-                quote! { ::core::ptr::null() }
-            };
+    let link_statements = (0..num_controls).map(|idx| {
+        let idx_lit = proc_macro2::Literal::usize_unsuffixed(idx);
+        let next_expr = if idx + 1 < num_controls {
+            let next_idx = proc_macro2::Literal::usize_unsuffixed(idx + 1);
             quote! {
-                {
-                    let control = unsafe { &mut *__wpp_arr[#idx_lit].Control };
-                    control.Next = unsafe { #next_expr };
-                }
+                __wpp_base.add(#next_idx)
+                    .cast::<::wpp::ifr::WPP_TRACE_CONTROL_BLOCK>()
+                    as *const ::wpp::ifr::WPP_TRACE_CONTROL_BLOCK
             }
-        });
+        } else {
+            quote! { ::core::ptr::null() }
+        };
+        quote! {
+            {
+                let control = unsafe { &mut *__wpp_arr[#idx_lit].Control };
+                control.Next = unsafe { #next_expr };
+            }
+        }
+    });
 
-    let set_guid_statements = providers
-        .iter()
-        .enumerate()
-        .map(|(idx, p)| {
-            let idx_lit = proc_macro2::Literal::usize_unsuffixed(idx);
-            let provider_name = &p.name.token;
-            quote! {
-                unsafe {
-                    (*get_cb(#idx_lit)).ControlGuid =
-                        &super::#provider_name::CONTROL_GUID as *const ::wpp::GUID;
-                }
+    let set_guid_statements = providers.iter().enumerate().map(|(idx, p)| {
+        let idx_lit = proc_macro2::Literal::usize_unsuffixed(idx);
+        let provider_name = &p.name.token;
+        quote! {
+            unsafe {
+                (*get_cb(#idx_lit)).ControlGuid =
+                    &super::#provider_name::CONTROL_GUID as *const ::wpp::GUID;
             }
-        });
+        }
+    });
 
     quote! {
         #[doc(hidden)]
@@ -545,7 +541,7 @@ fn generate_ifr_module(providers: &[Provider]) -> TokenStream {
             }
 
             static MAIN_CB: ControlBlockArray = ControlBlockArray::new();
-            pub static STATE: ::wpp::ifr::IFRState = ::wpp::ifr::IFRState::new();
+            pub static STATE: ::wpp::ifr::IfrState = ::wpp::ifr::IfrState::new();
 
             /// Returns a mutable pointer to the control block at `idx`.
             #[inline]
@@ -685,7 +681,8 @@ mod tests {
         let parameters = &driver_init.sig.inputs;
         assert_eq!(
             quote!(#parameters).to_string(),
-            "driver_object : * mut :: core :: ffi :: c_void , registry_path : * const :: core :: ffi :: c_void ,"
+            "driver_object : * mut :: core :: ffi :: c_void , registry_path : * const :: core :: \
+             ffi :: c_void ,"
         );
         let driver_body = &driver_init.block;
         let driver_body = quote!(#driver_body).to_string();
@@ -783,7 +780,8 @@ mod tests {
         let parameters = &driver_init.sig.inputs;
         assert_eq!(
             quote!(#parameters).to_string(),
-            "driver_object : * mut :: core :: ffi :: c_void , registry_path : * const :: core :: ffi :: c_void ,"
+            "driver_object : * mut :: core :: ffi :: c_void , registry_path : * const :: core :: \
+             ffi :: c_void ,"
         );
         let body = &driver_init.block;
         let body = quote!(#body).to_string();
@@ -932,7 +930,11 @@ mod tests {
             App "34746ee9-2982-4967-aac1-fece7a3dfc3c" { #(#kws),* }
         };
         let error = parse_provider.parse2(input).err().unwrap();
-        assert!(error.to_string().contains("more than 32 keywords specified"));
+        assert!(
+            error
+                .to_string()
+                .contains("more than 32 keywords specified")
+        );
     }
 
     #[test]
@@ -1122,7 +1124,7 @@ mod tests {
                     }
 
                     static MAIN_CB: ControlBlockArray = ControlBlockArray::new();
-                    pub static STATE: ::wpp::ifr::IFRState = ::wpp::ifr::IFRState::new();
+                    pub static STATE: ::wpp::ifr::IfrState = ::wpp::ifr::IfrState::new();
 
                     /// Returns a mutable pointer to the control block at `idx`.
                     #[inline]

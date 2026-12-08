@@ -16,8 +16,10 @@
 //!
 //! Optional environment variables:
 //! - `WDK_BIN_PATH`: Directory containing `tracepdb.exe` and `tracefmt.exe`.
-//! - `WPP_E2E_TOOLCHAIN`: Rustup toolchain used to build `test-app` (default: `nightly`).
-//! - `WPP_E2E_KEEP_ARTIFACTS`: Set to `1` to keep per-test `.etl`/`.txt` temp directories.
+//! - `WPP_E2E_TOOLCHAIN`: Rustup toolchain used to build `test-app` (default:
+//!   `nightly`).
+//! - `WPP_E2E_KEEP_ARTIFACTS`: Set to `1` to keep per-test `.etl`/`.txt` temp
+//!   directories.
 
 use std::{
     env,
@@ -146,6 +148,7 @@ fn build_and_extract_tmf(profile: BuildProfile) -> BuiltFixture {
     cargo
         .arg(format!("+{toolchain}"))
         .arg("build")
+        .arg("--locked")
         .arg("--manifest-path")
         .arg(&manifest_path)
         .arg("--target-dir")
@@ -257,17 +260,14 @@ impl<'a> EtwSession<'a> {
             .arg(&etl_path)
             .arg("-ets");
 
-        let start_output = start_cmd.output().unwrap_or_else(|err| {
-            panic!(
-                "failed to invoke '{}': {err}",
-                tools().logman.display()
-            )
-        });
+        let start_output = start_cmd
+            .output()
+            .unwrap_or_else(|err| panic!("failed to invoke '{}': {err}", tools().logman.display()));
         if !start_output.status.success() {
             let _ = fs::remove_dir_all(&artifacts_dir);
             panic!(
-                "logman start failed (exit {:?}). Ensure you are running from an Administrator \
-                 or Performance Log Users terminal.\nstdout:\n{}\nstderr:\n{}",
+                "logman start failed (exit {:?}). Ensure you are running from an Administrator or \
+                 Performance Log Users terminal.\nstdout:\n{}\nstderr:\n{}",
                 start_output.status.code(),
                 String::from_utf8_lossy(&start_output.stdout),
                 String::from_utf8_lossy(&start_output.stderr),
@@ -305,10 +305,7 @@ impl<'a> EtwSession<'a> {
         }
         self.active = false;
         let mut stop_cmd = Command::new(&tools().logman);
-        stop_cmd
-            .arg("stop")
-            .arg(&self.session_name)
-            .arg("-ets");
+        stop_cmd.arg("stop").arg(&self.session_name).arg("-ets");
         run_checked(&mut stop_cmd, "logman stop");
     }
 
@@ -374,12 +371,13 @@ fn capture_traces(
 
     let child = Command::new(&fixture.exe_path)
         .spawn()
-        .unwrap_or_else(|err| {
-            panic!("failed to launch '{}': {err}", fixture.exe_path.display())
-        });
+        .unwrap_or_else(|err| panic!("failed to launch '{}': {err}", fixture.exe_path.display()));
     let child_pid = child.id();
     let output = child.wait_with_output().unwrap_or_else(|err| {
-        panic!("failed while waiting for '{}': {err}", fixture.exe_path.display())
+        panic!(
+            "failed while waiting for '{}': {err}",
+            fixture.exe_path.display()
+        )
     });
     assert!(
         output.status.success(),
@@ -402,7 +400,8 @@ fn expected_primary_info_and_above(pid: u32) -> Vec<String> {
         String::from("[ProviderA]Error occurred status=-1"),
         String::from("[ProviderA]Warning threshold=80"),
         String::from(
-            // tracefmt.exe formats an empty null-terminated ItemString as `<NULL>`.
+            // tracefmt.exe formats an empty null-terminated ItemString as
+            // `<NULL>`.
             "[ProviderA]Flags and strings: ok=0x00000001(true), fail=0x00000000(false), \
              cstr=c-lit, cstring=c-owned, str=str-slice, owned=owned-str, empty=[<NULL>]",
         ),
@@ -440,7 +439,8 @@ fn expected_secondary_traces() -> Vec<String> {
 
 fn expected_all_traces(pid: u32) -> Vec<String> {
     let mut lines = expected_primary_info_and_above(pid);
-    // Insert the 5 Verbose Work loop iterations right before the submodule trace.
+    // Insert the 5 Verbose Work loop iterations right before the submodule
+    // trace.
     let submod_line = lines.pop().expect("submodule line");
     lines.extend([
         String::from("[ProviderA]Processed item=1, running total=1"),
@@ -458,9 +458,8 @@ fn verify_pdb_annotations_for_profile(profile: BuildProfile) {
     let fixture = built_fixture(profile);
 
     // 1. Verify TMC: control-GUID annotations extracted into test_app.mof.
-    let mof = fs::read_to_string(&fixture.mof_path).unwrap_or_else(|err| {
-        panic!("failed to read MOF '{}': {err}", fixture.mof_path.display())
-    });
+    let mof = fs::read_to_string(&fixture.mof_path)
+        .unwrap_or_else(|err| panic!("failed to read MOF '{}': {err}", fixture.mof_path.display()));
 
     for expected in [
         "class test_appProviderA : EventTrace",
@@ -517,9 +516,8 @@ fn verify_pdb_annotations_for_profile(profile: BuildProfile) {
             "[{profile:?}] TMF decode GUID must be distinct from ProviderB control GUID"
         );
 
-        let content = fs::read_to_string(path).unwrap_or_else(|err| {
-            panic!("failed to read TMF '{}': {err}", path.display())
-        });
+        let content = fs::read_to_string(path)
+            .unwrap_or_else(|err| panic!("failed to read TMF '{}': {err}", path.display()));
         if content.contains(&format!("{stem} ProviderA")) {
             primary_tmf_count += 1;
         }
@@ -570,7 +568,8 @@ fn verify_pdb_annotations_for_profile(profile: BuildProfile) {
     ] {
         assert!(
             combined_tmf.contains(expected),
-            "[{profile:?}] extracted TMFs missing expected annotation `{expected}`:\n{combined_tmf}"
+            "[{profile:?}] extracted TMFs missing expected annotation \
+             `{expected}`:\n{combined_tmf}"
         );
     }
 
@@ -589,7 +588,8 @@ fn verify_pdb_annotations_for_profile(profile: BuildProfile) {
     for expected in profile_func_checks {
         assert!(
             combined_tmf.contains(expected),
-            "[{profile:?}] extracted TMFs missing expected FUNC annotation `{expected}`:\n{combined_tmf}"
+            "[{profile:?}] extracted TMFs missing expected FUNC annotation \
+             `{expected}`:\n{combined_tmf}"
         );
     }
 }
@@ -777,7 +777,10 @@ fn find_wdk_tool(name: &str) -> PathBuf {
     }
 
     if let Some(pf86) = env::var_os("ProgramFiles(x86)") {
-        let kits_bin = PathBuf::from(pf86).join("Windows Kits").join("10").join("bin");
+        let kits_bin = PathBuf::from(pf86)
+            .join("Windows Kits")
+            .join("10")
+            .join("bin");
         if kits_bin.is_dir() {
             let mut versioned_dirs: Vec<((u32, u32, u32, u32), PathBuf)> = fs::read_dir(&kits_bin)
                 .into_iter()
@@ -901,19 +904,12 @@ fn parse_tracefmt_line_extracts_pid_provider_and_message() {
 #[test]
 fn parse_decoded_traces_filters_by_pid_and_handles_crlf() {
     let decoded = "\
-[0]0064.0001::12/02/2026-07:08:32.717 [ProviderA]keep me\r\n\
-[1]0065.0002::12/02/2026-07:08:32.718 [ProviderA]other process\r\n\
-\r\n\
-[0]0064.0001::12/02/2026-07:08:32.719 [ProviderB]keep me too\r\n";
+[0]0064.0001::12/02/2026-07:08:32.717 [ProviderA]keep me\r\n[1]0065.0002::12/02/2026-07:08:32.718 \
+                   [ProviderA]other process\r\n\r\n[0]0064.0001::12/02/2026-07:08:32.719 \
+                   [ProviderB]keep me too\r\n";
 
     let lines = parse_decoded_traces(decoded, 100);
-    assert_eq!(
-        lines,
-        vec![
-            "[ProviderA]keep me",
-            "[ProviderB]keep me too",
-        ]
-    );
+    assert_eq!(lines, vec!["[ProviderA]keep me", "[ProviderB]keep me too",]);
 }
 
 #[test]
@@ -927,10 +923,7 @@ fn assert_no_decode_errors_rejects_missing_format_info() {
 
 #[test]
 fn parse_kit_version_parses_and_orders_correctly() {
-    assert_eq!(
-        parse_kit_version("10.0.26100.0"),
-        Some((10, 0, 26100, 0))
-    );
+    assert_eq!(parse_kit_version("10.0.26100.0"), Some((10, 0, 26100, 0)));
     assert!(parse_kit_version("10.0.26100.0") > parse_kit_version("10.0.22621.0"));
     assert_eq!(parse_kit_version("x64"), None);
     assert_eq!(parse_kit_version("10.0.26100"), None);

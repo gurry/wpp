@@ -7,6 +7,7 @@
 #![feature(core_os)]
 
 use std::ffi::CString;
+
 use ProviderA::Keyword::*;
 use ProviderB::Keyword::*;
 use wpp::{Level::*, WppField, trace, wpp_control_guids};
@@ -98,12 +99,7 @@ fn main() {
     unsafe { wpp_tracing::init() };
 
     // Basic PID, zero-argument message, and severity levels.
-    trace!(
-        Info,
-        General,
-        "E2E app started, pid={}",
-        std::process::id()
-    );
+    trace!(Info, General, "E2E app started, pid={}", std::process::id());
     trace!(Info, General, "Plain message with no arguments");
     trace!(Critical, General, "Critical alert code={}", 999_u32);
     trace!(Error, General, "Error occurred status={}", -1_i32);
@@ -129,7 +125,8 @@ fn main() {
         ""
     );
 
-    // Signed and unsigned literals (ASCII chars for i8/u8 which format with !c!).
+    // Signed and unsigned literals (ASCII chars for i8/u8 which format with
+    // !c!).
     trace!(
         Info,
         Literals,
@@ -206,10 +203,7 @@ fn main() {
         total += u64::from(item);
         trace!(
             Verbose,
-            Work,
-            "Processed item={}, running total={}",
-            item,
-            total
+            Work, "Processed item={}, running total={}", item, total
         );
     }
 
@@ -232,9 +226,6 @@ fn main() {
 fn trace_generic_values<T: wpp::IntoWppField, U: wpp::IntoWppField>(first: T, second: U) {
     trace!(
         Info,
-        Generics,
-        "Generic values: first={}, second={}",
-        first,
-        second
+        Generics, "Generic values: first={}, second={}", first, second
     );
 }

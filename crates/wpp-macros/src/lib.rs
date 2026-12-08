@@ -35,7 +35,7 @@ pub fn wpp_control_guids(input: TokenStream) -> TokenStream {
 }
 
 /// Macro for emitting WPP traces
-/// 
+///
 /// # Example
 ///
 /// ```ignore

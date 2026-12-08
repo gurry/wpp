@@ -5,6 +5,7 @@
 
 use alloc::ffi::CString;
 use core::ffi::CStr;
+
 use crate::GUID;
 
 /// A field whose WPP wire representation can be borrowed directly.
@@ -156,17 +157,17 @@ mod tests {
     }
 
     const PROVIDER_GUID1: GUID = GUID {
-        data1: 0xcb94_defb,
-        data2: 0x592a,
+        data1: 0xCB94_DEFB,
+        data2: 0x592A,
         data3: 0x4509,
-        data4: [0x8f, 0x2e, 0x54, 0xf2, 0x04, 0x92, 0x96, 0x69],
+        data4: [0x8F, 0x2E, 0x54, 0xF2, 0x04, 0x92, 0x96, 0x69],
     };
 
     const PROVIDER_GUID2: GUID = GUID {
-        data1: 0xa1b2_c3d4,
-        data2: 0xe5f6,
+        data1: 0xA1B2_C3D4,
+        data2: 0xE5F6,
         data3: 0x7890,
-        data4: [0xab, 0xcd, 0xef, 0x12, 0x34, 0x56, 0x78, 0x90],
+        data4: [0xAB, 0xCD, 0xEF, 0x12, 0x34, 0x56, 0x78, 0x90],
     };
 
     #[test]
@@ -212,17 +213,14 @@ mod tests {
     #[test]
     fn tmf_header_line_formats_guid_provider_and_source_file() {
         const GUID_WITH_LEADING_ZEROS: GUID = GUID {
-            data1: 0x04a0_00ef,
-            data2: 0x001b,
-            data3: 0x40cd,
-            data4: [0x80, 0x09, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab],
+            data1: 0x04A0_00EF,
+            data2: 0x001B,
+            data3: 0x40CD,
+            data4: [0x80, 0x09, 0x01, 0x23, 0x45, 0x67, 0x89, 0xAB],
         };
 
-        const LINE: AnnotationString<128> = AnnotationString::tmf_header_line(
-            &GUID_WITH_LEADING_ZEROS,
-            "MyProvider",
-            "device.rs",
-        );
+        const LINE: AnnotationString<128> =
+            AnnotationString::tmf_header_line(&GUID_WITH_LEADING_ZEROS, "MyProvider", "device.rs");
 
         assert_eq!(
             LINE.as_str(),
@@ -290,11 +288,7 @@ impl<const CAPACITY: usize> AnnotationString<CAPACITY> {
     }
 
     #[doc(hidden)]
-    pub const fn event_format_line(
-        typev_name: &str,
-        event_id: u16,
-        format_parts: &[&str],
-    ) -> Self {
+    pub const fn event_format_line(typev_name: &str, event_id: u16, format_parts: &[&str]) -> Self {
         let mut result = Self {
             bytes: [0; CAPACITY],
             len: 0,
@@ -442,7 +436,12 @@ pub const fn compute_decode_guid(module_path: &str, provider_guid: &GUID) -> GUI
     let mut data4 = hash2.to_le_bytes();
     data4[0] = (data4[0] & 0x3F) | 0x80; // Top two bits of data4[0] = 0b10 indicates RFC 4122 variant
 
-    GUID { data1, data2, data3, data4 }
+    GUID {
+        data1,
+        data2,
+        data3,
+        data4,
+    }
 }
 
 /// Computes a stable event ID from a format string and its monomorphized WPP
@@ -465,7 +464,6 @@ pub const fn compute_event_id(format: &str, type_names: &[&str], format_specs: &
 
     ((hash % 65_534) + 1) as u16
 }
-
 
 const fn fnv1a_64(bytes: &[u8]) -> u64 {
     const FNV1A_OFFSET_BASIS: u64 = 0xCBF29CE484222325;

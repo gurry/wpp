@@ -17,10 +17,10 @@ pub mod ifr;
 pub mod provider;
 
 pub use field::{IntoWppField, WppField};
-pub use ifr::IFRState;
-pub use provider::{Level, ProviderState};
+pub use ifr::IfrState;
 #[doc(hidden)]
 pub use provider::{Keyword, KeywordInfo, assert_keyword};
+pub use provider::{Level, ProviderState};
 pub use wpp_macros::{WppField, trace, wpp_control_guids};
 
 /// GUID layout matching the Windows GUID structure.

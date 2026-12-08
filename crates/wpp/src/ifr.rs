@@ -20,12 +20,12 @@ pub const INITIALIZED: u8 = 2;
 ///
 /// Holds the auto-log context pointer set by `start_ifr` and used by
 /// `WppAutoLogTrace` to record trace events into the IFR circular buffer.
-pub struct IFRState {
+pub struct IfrState {
     pub auto_log_context: AtomicPtr<core::ffi::c_void>,
     pub init_state: AtomicU8,
 }
 
-impl IFRState {
+impl IfrState {
     pub const fn new() -> Self {
         Self {
             auto_log_context: AtomicPtr::new(ptr::null_mut()),
@@ -165,7 +165,7 @@ unsafe extern "C" {
 
     #[cfg(not(feature = "kernel_mode"))]
     pub fn WppAutoLogStop(WppCb: *mut WPP_PROJECT_CONTROL_BLOCK);
-    
+
     #[doc(hidden)]
     pub fn WppAutoLogTrace(
         AutoLogContext: *mut core::ffi::c_void,
@@ -192,7 +192,7 @@ unsafe extern "C" {
 
 // -- Lifecycle: start / stop --------------------------------------------------
 
-/// Starts IFR auto-log recording and stores the auto-log context in `IFRState`.
+/// Starts IFR auto-log recording and stores the auto-log context in `IfrState`.
 ///
 /// Control blocks must already have their `ControlGuid` and `Next` pointers
 /// set before calling this function.
@@ -207,18 +207,19 @@ unsafe extern "C" {
 /// * User-mode applications may pass null for both context pointers.
 ///   Kernel-mode initialization requires a driver context.
 /// * Initialization and cleanup must be externally serialized.
-/// * `ifr_state` must point to the IFR module's static `IFRState`.
-/// * `global_control` must point to the `#[no_mangle]` static `WPP_GLOBAL_Control`.
+/// * `ifr_state` must point to the IFR module's static `IfrState`.
+/// * `global_control` must point to the `#[no_mangle]` static
+///   `WPP_GLOBAL_Control`.
 #[doc(hidden)]
 pub unsafe fn start_ifr(
     control_blocks: *mut WPP_PROJECT_CONTROL_BLOCK,
     driver_obj: *mut core::ffi::c_void,
     reg_path: *const core::ffi::c_void,
-    ifr_state: &IFRState,
-    global_control: *mut *mut WPP_PROJECT_CONTROL_BLOCK
+    ifr_state: &IfrState,
+    global_control: *mut *mut WPP_PROJECT_CONTROL_BLOCK,
 ) {
     unsafe {
-        #[cfg(feature = "kernel_mode")] 
+        #[cfg(feature = "kernel_mode")]
         {
             WPP_DRIVER_OBJ = driver_obj;
         }
@@ -226,7 +227,7 @@ pub unsafe fn start_ifr(
         WppAutoLogStart(control_blocks, driver_obj, reg_path);
     }
 
-    // Store auto-log context from the primary control block into IFRState
+    // Store auto-log context from the primary control block into IfrState
     let ctx = unsafe { (*(*control_blocks).Control).AutoLogContext };
     ifr_state.auto_log_context.store(ctx, Ordering::Release);
 }
@@ -237,16 +238,13 @@ pub unsafe fn start_ifr(
 ///
 /// All tracing callers must have stopped, and no initialization or cleanup may
 /// run concurrently. Any driver object supplied at initialization must remain
-/// valid. `global_control` must point to the same `#[no_mangle]` static passed to
-/// [`start_ifr`].
+/// valid. `global_control` must point to the same `#[no_mangle]` static passed
+/// to [`start_ifr`].
 #[doc(hidden)]
-pub unsafe fn stop_ifr(
-    ifr_state: &IFRState,
-    global_control: *mut *mut WPP_PROJECT_CONTROL_BLOCK,
-) {
-    // TODO: Unsetting the auto_log_context doesn't necessarily mean the 
-    // ongoing operations are complete. It only means only new ops cannot be 
-    // started. Handle ongoing ops. Does WppAutoLogStop ensure ongoing 
+pub unsafe fn stop_ifr(ifr_state: &IfrState, global_control: *mut *mut WPP_PROJECT_CONTROL_BLOCK) {
+    // TODO: Unsetting the auto_log_context doesn't necessarily mean the
+    // ongoing operations are complete. It only means only new ops cannot be
+    // started. Handle ongoing ops. Does WppAutoLogStop ensure ongoing
     // operations are completed?
     ifr_state
         .auto_log_context

@@ -6,8 +6,17 @@
 
 use DriverTracer::Keyword::*;
 use wdf::{
-    driver_entry, wpp_control_guids, DeviceInit, Driver, DriverConfig, DriverObject,
-    status_codes, IRQL, NtResult, NtStatus, UnicodeString,
+    DeviceInit,
+    Driver,
+    DriverConfig,
+    DriverObject,
+    IRQL,
+    NtResult,
+    NtStatus,
+    UnicodeString,
+    driver_entry,
+    status_codes,
+    wpp_control_guids,
 };
 use wpp::{Level::*, trace};
 
@@ -29,18 +38,16 @@ fn driver_entry(driver_object: &mut DriverObject, registry_path: &UnicodeString)
         Ok(driver) => driver,
         Err(status) => {
             trace!(
-                Error, General,
-                "UMDF Driver entry failed with status = {}",
-                status
+                Error,
+                General, "UMDF Driver entry failed with status = {}", status
             );
 
-            return Err(status)
-        },
+            return Err(status);
+        }
     };
 
     Ok(())
 }
-
 
 fn evt_device_add(device_init: &mut DeviceInit) -> NtResult<()> {
     trace!(Verbose, General, "Enter evt_device_add");

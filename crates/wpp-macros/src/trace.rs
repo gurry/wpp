@@ -11,7 +11,12 @@ use std::path::{Path as FilePath, PathBuf};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote, quote_spanned};
 use syn::{
-    Expr, Lit, LitStr, Path, Result, Token,
+    Expr,
+    Lit,
+    LitStr,
+    Path,
+    Result,
+    Token,
     parse::{Parse, ParseStream, Parser},
     punctuated::Punctuated,
     spanned::Spanned,
@@ -22,11 +27,15 @@ pub fn generate(input: TokenStream) -> Result<TokenStream> {
     generate_for_location(input, &file_path, line)
 }
 
-fn generate_for_location(input: TokenStream, file_path: &FilePath, line: usize) -> Result<TokenStream> {
+fn generate_for_location(
+    input: TokenStream,
+    file_path: &FilePath,
+    line: usize,
+) -> Result<TokenStream> {
     let (level, keyword, fmt_string, args) = parse_macro_args.parse2(input)?;
 
     let field_count = args.len();
-    
+
     let (format_segments, placeholder_count) = parse_format(&fmt_string)?;
     if placeholder_count != field_count {
         return Err(syn::Error::new(
@@ -38,13 +47,22 @@ fn generate_for_location(input: TokenStream, file_path: &FilePath, line: usize) 
         ));
     }
 
-    let source_file_name = file_path.file_name()
-        .ok_or(syn::Error::new(proc_macro2::Span::call_site(), "Failed to get source file name"))?
+    let source_file_name = file_path
+        .file_name()
+        .ok_or(syn::Error::new(
+            proc_macro2::Span::call_site(),
+            "Failed to get source file name",
+        ))?
         .to_str()
-        .ok_or(syn::Error::new(proc_macro2::Span::call_site(), "Failed to convert source file name to string"))?;
+        .ok_or(syn::Error::new(
+            proc_macro2::Span::call_site(),
+            "Failed to convert source file name to string",
+        ))?;
 
-    let typev_name = format_typev_name(file_path, line)
-        .ok_or(syn::Error::new(proc_macro2::Span::call_site(), "Failed to format typev name"))?;
+    let typev_name = format_typev_name(file_path, line).ok_or(syn::Error::new(
+        proc_macro2::Span::call_site(),
+        "Failed to format typev name",
+    ))?;
 
     let param_names: Vec<_> = (0..field_count)
         .map(|i| format_ident!("__f{}", i))
@@ -58,11 +76,8 @@ fn generate_for_location(input: TokenStream, file_path: &FilePath, line: usize) 
     let annotation_const_names: Vec<_> = (0..field_count)
         .map(|i| format_ident!("ARG_{}", i))
         .collect();
-    let annotation_prefixes  = args
-        .iter()
-        .map(annotation_argument_prefix);
-    let annotation_suffixes  = (0..field_count)
-        .map(|i| format!(" -- {}", 10 + i));
+    let annotation_prefixes = args.iter().map(annotation_argument_prefix);
+    let annotation_suffixes = (0..field_count).map(|i| format!(" -- {}", 10 + i));
 
     let mut format_parts = Vec::with_capacity(format_segments.len() + placeholder_count);
     for (segment, type_name) in format_segments.iter().zip(&type_names) {
@@ -74,23 +89,19 @@ fn generate_for_location(input: TokenStream, file_path: &FilePath, line: usize) 
         format_parts.push(quote!(#trailing_segment));
     }
 
-    let data_descriptors = bytes_names
-        .iter()
-        .map(|b| {
-            quote! {
-                ::wpp::etw::EVENT_DATA_DESCRIPTOR {
-                    Ptr: #b.as_ptr() as usize,
-                    Size: #b.len() as u32,
-                    Reserved: 0,
-                }
+    let data_descriptors = bytes_names.iter().map(|b| {
+        quote! {
+            ::wpp::etw::EVENT_DATA_DESCRIPTOR {
+                Ptr: #b.as_ptr() as usize,
+                Size: #b.len() as u32,
+                Reserved: 0,
             }
-        });
+        }
+    });
 
-    let ifr_arg_pairs = bytes_names
-        .iter()
-        .map(|b| {
-            quote! { #b.as_ptr() as *const ::core::ffi::c_void, #b.len(), }
-        });
+    let ifr_arg_pairs = bytes_names.iter().map(|b| {
+        quote! { #b.as_ptr() as *const ::core::ffi::c_void, #b.len(), }
+    });
 
     let decode_descriptor = quote! {
         ::wpp::etw::EVENT_DATA_DESCRIPTOR {
@@ -356,15 +367,15 @@ fn parse_format(fmt_string_token: &LitStr) -> Result<(Vec<String>, usize)> {
                 }
 
                 if !closed {
-                    return Err(err_span("unclosed '{' in format string", fmt_string_token.span()));
+                    return Err(err_span(
+                        "unclosed '{' in format string",
+                        fmt_string_token.span(),
+                    ));
                 }
 
                 if !inner.is_empty() {
                     return Err(err_span(
-                        &format!(
-                            "unsupported format placeholder '{{{}}}'; use '{{}}'",
-                            inner
-                        ),
+                        &format!("unsupported format placeholder '{{{}}}'; use '{{}}'", inner),
                         fmt_string_token.span(),
                     ));
                 }
@@ -385,7 +396,10 @@ fn parse_format(fmt_string_token: &LitStr) -> Result<(Vec<String>, usize)> {
                     chars.next();
                     out.push('}');
                 } else {
-                    return Err(err_span("unmatched '}' in format string", fmt_string_token.span()));
+                    return Err(err_span(
+                        "unmatched '}' in format string",
+                        fmt_string_token.span(),
+                    ));
                 }
             }
 
@@ -428,9 +442,18 @@ mod tests {
 
     #[test]
     fn format_typev_name_matches_tracepdb_convention() {
-        assert_eq!(format_typev_name(std::path::Path::new("src/main.rs"), 84).unwrap(), "main_rs84");
-        assert_eq!(format_typev_name(std::path::Path::new("src/foo.bar.rs"), 12).unwrap(), "foo.bar_rs12");
-        assert_eq!(format_typev_name(std::path::Path::new("src/Makefile"), 5).unwrap(), "Makefile5");
+        assert_eq!(
+            format_typev_name(std::path::Path::new("src/main.rs"), 84).unwrap(),
+            "main_rs84"
+        );
+        assert_eq!(
+            format_typev_name(std::path::Path::new("src/foo.bar.rs"), 12).unwrap(),
+            "foo.bar_rs12"
+        );
+        assert_eq!(
+            format_typev_name(std::path::Path::new("src/Makefile"), 5).unwrap(),
+            "Makefile5"
+        );
     }
 
     #[test]
@@ -619,7 +642,8 @@ mod tests {
 
     #[test]
     fn parse_trailing_literal() {
-        let (segments, placeholder_count) = parse_format(&lit_str("Int: {}, Str: {}. Finished")).unwrap();
+        let (segments, placeholder_count) =
+            parse_format(&lit_str("Int: {}, Str: {}. Finished")).unwrap();
 
         assert_eq!(segments, ["%0Int: %10", ", Str: %11", ". Finished"]);
         assert_eq!(placeholder_count, 2);

@@ -4,6 +4,7 @@
 //! Runtime state for ETW providers.
 
 use core::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+
 use crate::GUID;
 
 pub const UNINITIALIZED: u8 = 0;
@@ -50,7 +51,7 @@ pub struct KeywordInfo {
     pub control_guid: GUID,
     pub etw_state: &'static ProviderState,
     #[cfg(feature = "ifr")]
-    pub ifr_state: &'static crate::IFRState,
+    pub ifr_state: &'static crate::IfrState,
 }
 
 /// A marker trait for a keyword.
@@ -59,17 +60,16 @@ pub struct KeywordInfo {
 #[diagnostic::on_unimplemented(
     message = "expected keyword, found `{Self}`",
     label = "not a keyword",
-    note = "keywords are declared using the macro `wpp::wpp_control_guids!`",
+    note = "keywords are declared using the macro `wpp::wpp_control_guids!`"
 )]
-pub trait Keyword {
-}
+pub trait Keyword {}
 
 /// Asserts that a type implements the `Keyword` trait.
-/// 
+///
 /// Used to check that keyword arg passed to the `trace!`
-/// macro is an actual keyword 
+/// macro is an actual keyword
 #[doc(hidden)]
-pub const fn assert_keyword<K: Keyword>(_: &K) { }
+pub const fn assert_keyword<K: Keyword>(_: &K) {}
 
 /// Runtime state for a single ETW provider.
 ///

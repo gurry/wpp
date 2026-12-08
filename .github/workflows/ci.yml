@@ -15,6 +15,33 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  fmt:
+    name: Format check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install nightly Rust toolchain
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rustfmt
+
+      - name: Check formatting
+        run: |
+          cargo fmt --all -- --check
+          cargo fmt --manifest-path examples/test-app/Cargo.toml -- --check
+          cargo fmt --manifest-path crates/wpp/tests/fixtures/test-app/Cargo.toml -- --check
+
+      # Needs this hacky check because cargo fmt runs cargo metadata
+      # which does not work on GitHub due to these projects having
+      # local path dependencies.
+      # TODO: fix those deps and use cargo fmt
+      - name: Check formatting for driver examples
+        run: |
+          git ls-files -z 'examples/kmdf-driver/*.rs' 'examples/umdf-driver/*.rs' |
+            xargs -0 -r rustfmt --edition 2024 --check
+
   test:
     name: Unit tests
     runs-on: windows-latest
@@ -65,17 +92,17 @@ jobs:
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
 
-      - name: Run workspace tests (default features)
-        run: cargo test --workspace
+      - name: Run unit tests (default features)
+        run: cargo test --locked
 
-      - name: Run workspace tests (ifr)
-        run: cargo test --workspace --features ifr
+      - name: Run unit tests (ifr)
+        run: cargo test --locked --features ifr
 
-      - name: Run workspace tests (kernel_mode)
-        run: cargo test --workspace --features kernel_mode
+      - name: Run unit tests (kernel_mode)
+        run: cargo test --locked --features kernel_mode
 
-      - name: Run workspace tests (all features)
-        run: cargo test --workspace --all-features
+      - name: Run unit tests (all features)
+        run: cargo test --locked --all-features
 
   e2e:
     name: E2E tests
@@ -135,7 +162,7 @@ jobs:
         env:
           WPP_E2E_TOOLCHAIN: nightly
           WPP_E2E_KEEP_ARTIFACTS: "1"
-        run: cargo test -p wpp --test e2e -- --ignored --nocapture
+        run: cargo test --locked -p wpp --test e2e -- --ignored --nocapture
 
       - name: Collect E2E trace artifacts on failure
         if: failure()
