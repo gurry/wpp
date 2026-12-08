@@ -27,8 +27,7 @@ fn generate_for_location(input: TokenStream, file_path: &FilePath, line: usize) 
 
     let field_count = args.len();
     
-    let format_segments = parse_format(&fmt_string)?;
-    let placeholder_count = format_segments.len() - 1;
+    let (format_segments, placeholder_count) = parse_format(&fmt_string)?;
     if placeholder_count != field_count {
         return Err(syn::Error::new(
             fmt_string.span(),
@@ -65,13 +64,14 @@ fn generate_for_location(input: TokenStream, file_path: &FilePath, line: usize) 
     let annotation_suffixes  = (0..field_count)
         .map(|i| format!(" -- {}", 10 + i));
 
-    let mut format_parts = Vec::with_capacity(field_count * 2 + 1);
-    let first_format_segment = &format_segments[0];
-    format_parts.push(quote!(#first_format_segment));
-    for (index, type_name) in type_names.iter().enumerate() {
-        let segment = &format_segments[index + 1];
-        format_parts.push(quote!(#type_name::FORMAT_SPEC));
+    let mut format_parts = Vec::with_capacity(format_segments.len() + placeholder_count);
+    for (segment, type_name) in format_segments.iter().zip(&type_names) {
         format_parts.push(quote!(#segment));
+        format_parts.push(quote!(#type_name::FORMAT_SPEC));
+    }
+
+    if let Some(trailing_segment) = format_segments.get(placeholder_count) {
+        format_parts.push(quote!(#trailing_segment));
     }
 
     let data_descriptors = bytes_names
@@ -319,20 +319,22 @@ fn is_c_string_literal(expr: &Expr) -> bool {
     }
 }
 
-/// Parses a Rust-style format string and produces:
+/// Parses a Rust-style format string and returns the parsed segments and
+/// the number of placeholders found.
 ///
-/// Returns static string segments split at each placeholder. Each placeholder's
-/// segment ends with its numbered WPP argument reference (`%10`, `%11`, ...),
-/// allowing the type-driven `!spec!` to be inserted between adjacent segments.
+/// The placeholder count is equal to the number of parsed segments when the
+/// input string ends in a placeholder (e.g. `"data: {}"`). Otherwise
+/// it is one less than the number of parsed segments (e.g. `"data: {} text"`).
 ///
-/// Literal braces are written as `{{` / `}}`, and literal `%` is escaped to
-/// `%%` so it survives WPP's printf-style rendering.
-fn parse_format(fmt_string_token: &LitStr) -> Result<Vec<String>> {
+/// `{{` and `}}` are parsed as literal braces. Occurrences of `%` are escaped
+/// to `%%`. Non-empty placeholders (e.g. `{name}`) and unmatched braces are
+/// not allowed.
+fn parse_format(fmt_string_token: &LitStr) -> Result<(Vec<String>, usize)> {
     let fmt_string = fmt_string_token.value();
 
     let mut segments = Vec::new();
     let mut out = String::from("%0");
-    let mut arg_num = 10u32;
+    let mut placeholder_count = 0usize;
     let mut chars = fmt_string.chars().peekable();
 
     while let Some(c) = chars.next() {
@@ -352,9 +354,11 @@ fn parse_format(fmt_string_token: &LitStr) -> Result<Vec<String>> {
                     }
                     inner.push(c2);
                 }
+
                 if !closed {
                     return Err(err_span("unclosed '{' in format string", fmt_string_token.span()));
                 }
+
                 if !inner.is_empty() {
                     return Err(err_span(
                         &format!(
@@ -364,10 +368,16 @@ fn parse_format(fmt_string_token: &LitStr) -> Result<Vec<String>> {
                         fmt_string_token.span(),
                     ));
                 }
+
+                // Push the `%N` token for each placeholder.
+                // `N` counts up starting from 10
                 out.push('%');
-                out.push_str(&arg_num.to_string());
-                arg_num += 1;
+                out.push_str(&(placeholder_count + 10).to_string());
+
+                placeholder_count += 1;
+
                 segments.push(out);
+
                 out = String::new();
             }
             '}' => {
@@ -378,13 +388,17 @@ fn parse_format(fmt_string_token: &LitStr) -> Result<Vec<String>> {
                     return Err(err_span("unmatched '}' in format string", fmt_string_token.span()));
                 }
             }
+
             '%' => out.push_str("%%"),
             other => out.push(other),
         }
     }
 
-    segments.push(out);
-    Ok(segments)
+    if !out.is_empty() {
+        segments.push(out);
+    }
+
+    Ok((segments, placeholder_count))
 }
 
 /// Gets a span's file path and line number
@@ -506,7 +520,6 @@ mod tests {
                                     __WppT0::FORMAT_SPEC,
                                     ", str_val: %11",
                                     __WppT1::FORMAT_SPEC,
-                                    "",
                                     "\" //   LEVEL=",
                                     __WPP_LEVEL_NAME,
                                     " FLAGS=",
@@ -598,20 +611,50 @@ mod tests {
 
     #[test]
     fn parse_simple_placeholders() {
-        let segments = parse_format(&lit_str("Int: {}, Str: {}")).unwrap();
-        assert_eq!(segments, ["%0Int: %10", ", Str: %11", ""]);
+        let (segments, placeholder_count) = parse_format(&lit_str("Int: {}, Str: {}")).unwrap();
+
+        assert_eq!(segments, ["%0Int: %10", ", Str: %11"]);
+        assert_eq!(placeholder_count, 2);
+    }
+
+    #[test]
+    fn parse_trailing_literal() {
+        let (segments, placeholder_count) = parse_format(&lit_str("Int: {}, Str: {}. Finished")).unwrap();
+
+        assert_eq!(segments, ["%0Int: %10", ", Str: %11", ". Finished"]);
+        assert_eq!(placeholder_count, 2);
     }
 
     #[test]
     fn parse_escaped_braces() {
-        let segments = parse_format(&lit_str("{{literal}} {}")).unwrap();
-        assert_eq!(segments, ["%0{literal} %10", ""]);
+        let (segments, placeholder_count) = parse_format(&lit_str("{{literal}} {}")).unwrap();
+
+        assert_eq!(segments, ["%0{literal} %10"]);
+        assert_eq!(placeholder_count, 1);
+    }
+
+    #[test]
+    fn parse_escaped_percent() {
+        let (segments, placeholder_count) = parse_format(&lit_str("IO % done: {}%")).unwrap();
+
+        assert_eq!(segments, ["%0IO %% done: %10", "%%"]);
+        assert_eq!(placeholder_count, 1);
     }
 
     #[test]
     fn parse_no_args() {
-        let segments = parse_format(&lit_str("no args here")).unwrap();
+        let (segments, placeholder_count) = parse_format(&lit_str("no args here")).unwrap();
+
         assert_eq!(segments, ["%0no args here"]);
+        assert_eq!(placeholder_count, 0);
+    }
+
+    #[test]
+    fn parse_empty_format_string() {
+        let (segments, placeholder_count) = parse_format(&lit_str("")).unwrap();
+
+        assert_eq!(segments, ["%0"]);
+        assert_eq!(placeholder_count, 0);
     }
 
     #[test]
