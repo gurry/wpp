@@ -440,7 +440,7 @@ fn expected_secondary_traces() -> Vec<String> {
 
 fn expected_all_traces(pid: u32) -> Vec<String> {
     let mut lines = expected_primary_info_and_above(pid);
-    // Insert the 5 VERBOSE WORK loop iterations right before the submodule trace.
+    // Insert the 5 Verbose Work loop iterations right before the submodule trace.
     let submod_line = lines.pop().expect("submodule line");
     lines.extend([
         String::from("[ProviderA]Processed item=1, running total=1"),
@@ -465,12 +465,12 @@ fn verify_pdb_annotations_for_profile(profile: BuildProfile) {
     for expected in [
         "class test_appProviderA : EventTrace",
         &format!("guid(\"{{{PRIMARY_GUID}}}\")"),
-        "\"GENERAL\"",
-        "\"LITERALS\"",
-        "\"VARIABLES\"",
-        "\"ENUMS\"",
-        "\"WORK\"",
-        "\"SUBMOD\"",
+        "\"General\"",
+        "\"Literals\"",
+        "\"Variables\"",
+        "\"Enums\"",
+        "\"Work\"",
+        "\"Submod\"",
         "\"0x00000001\"",
         "\"0x00000002\"",
         "\"0x00000004\"",
@@ -479,8 +479,8 @@ fn verify_pdb_annotations_for_profile(profile: BuildProfile) {
         "\"0x00000020\"",
         "class test_appProviderB : EventTrace",
         &format!("guid(\"{{{SECONDARY_GUID}}}\")"),
-        "\"GENERICS\"",
-        "\"EXTRA\"",
+        "\"Generics\"",
+        "\"Extra\"",
     ] {
         assert!(
             mof.contains(expected),
@@ -546,14 +546,14 @@ fn verify_pdb_annotations_for_profile(profile: BuildProfile) {
         "LEVEL=TRACE_LEVEL_WARNING",
         "LEVEL=TRACE_LEVEL_INFORMATION",
         "LEVEL=TRACE_LEVEL_VERBOSE",
-        "FLAGS=GENERAL",
-        "FLAGS=LITERALS",
-        "FLAGS=VARIABLES",
-        "FLAGS=ENUMS",
-        "FLAGS=WORK",
-        "FLAGS=SUBMOD",
-        "FLAGS=GENERICS",
-        "FLAGS=EXTRA",
+        "FLAGS=General",
+        "FLAGS=Literals",
+        "FLAGS=Variables",
+        "FLAGS=Enums",
+        "FLAGS=Work",
+        "FLAGS=Submod",
+        "FLAGS=Generics",
+        "FLAGS=Extra",
         "FUNC=",
         "ItemChar",
         "ItemUChar",

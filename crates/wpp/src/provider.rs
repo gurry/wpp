@@ -4,10 +4,72 @@
 //! Runtime state for ETW providers.
 
 use core::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use crate::GUID;
 
 pub const UNINITIALIZED: u8 = 0;
 pub const INITIALIZING: u8 = 1;
 pub const INITIALIZED: u8 = 2;
+
+/// The verbosity level of a trace message
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Level {
+    Critical = 1,
+    Error = 2,
+    Warning = 3,
+    Info = 4,
+    Verbose = 5,
+}
+
+#[doc(hidden)]
+impl Level {
+    pub const fn as_u8(self) -> u8 {
+        self as u8
+    }
+
+    pub const fn as_trace_level_str(self) -> &'static str {
+        match self {
+            Self::Critical => "TRACE_LEVEL_CRITICAL",
+            Self::Error => "TRACE_LEVEL_ERROR",
+            Self::Warning => "TRACE_LEVEL_WARNING",
+            Self::Info => "TRACE_LEVEL_INFORMATION",
+            Self::Verbose => "TRACE_LEVEL_VERBOSE",
+        }
+    }
+}
+
+/// Struct used to smuggle various kinds of info into
+/// the expansion of the `trace!()` macro via the keyword
+/// enum arg passed to it
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub struct KeywordInfo {
+    pub name: &'static str,
+    pub bit_pos: u32,
+    pub provider_name: &'static str,
+    pub control_guid: GUID,
+    pub etw_state: &'static ProviderState,
+    #[cfg(feature = "ifr")]
+    pub ifr_state: &'static crate::IFRState,
+}
+
+/// A marker trait for a keyword.
+/// Used only for its custom diagnostic
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "expected keyword, found `{Self}`",
+    label = "not a keyword",
+    note = "keywords are declared using the macro `wpp::wpp_control_guids!`",
+)]
+pub trait Keyword {
+}
+
+/// Asserts that a type implements the `Keyword` trait.
+/// 
+/// Used to check that keyword arg passed to the `trace!`
+/// macro is an actual keyword 
+#[doc(hidden)]
+pub const fn assert_keyword<K: Keyword>(_: &K) { }
 
 /// Runtime state for a single ETW provider.
 ///
@@ -25,9 +87,6 @@ pub struct ProviderState {
     pub enabled_keywords: AtomicU64,
     pub init_state: AtomicU8,
 }
-
-// SAFETY: All fields are atomic — concurrent access is safe.
-unsafe impl Sync for ProviderState {}
 
 impl ProviderState {
     pub const fn new() -> Self {
@@ -65,7 +124,7 @@ impl ProviderState {
 /// Must only be passed to `EtwRegister` as the enable callback.
 /// `callback_context` must point to a valid `ProviderState`.
 pub unsafe extern "system" fn enable_callback(
-    _source_id: *const crate::GUID,
+    _source_id: *const GUID,
     control_code: u32,
     level: u8,
     match_any_keyword: u64,

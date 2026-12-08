@@ -18,12 +18,14 @@ pub mod provider;
 
 pub use field::{IntoWppField, WppField};
 pub use ifr::IFRState;
-pub use provider::ProviderState;
-pub use wpp_macros::{__wpp_trace_impl, WppField, wpp_control_guids};
+pub use provider::{Level, ProviderState};
+#[doc(hidden)]
+pub use provider::{Keyword, KeywordInfo, assert_keyword};
+pub use wpp_macros::{WppField, trace, wpp_control_guids};
 
 /// GUID layout matching the Windows GUID structure.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GUID {
     pub data1: u32,
     pub data2: u16,

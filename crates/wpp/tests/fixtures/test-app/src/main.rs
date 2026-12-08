@@ -7,8 +7,9 @@
 #![feature(core_os)]
 
 use std::ffi::CString;
-
-use wpp::{WppField, wpp_control_guids};
+use ProviderA::Keyword::*;
+use ProviderB::Keyword::*;
+use wpp::{Level::*, WppField, trace, wpp_control_guids};
 
 const SOME_CONST_VALUE: usize = 1024 * 40;
 
@@ -77,16 +78,16 @@ enum SampleMixedState {
 // Dedicated test-only control GUIDs so E2E tests do not collide with examples.
 wpp_control_guids!(
     ProviderA "7f4c9a12-8b3d-4e56-9a01-2c3d4e5f6071" {
-        GENERAL,
-        LITERALS,
-        VARIABLES,
-        ENUMS,
-        WORK,
-        SUBMOD,
+        General,
+        Literals,
+        Variables,
+        Enums,
+        Work,
+        Submod,
     }
     ProviderB "9a8b7c6d-5e4f-4123-89ab-cdef01234567" {
-        GENERICS,
-        EXTRA,
+        Generics,
+        Extra,
     }
 );
 
@@ -98,15 +99,15 @@ fn main() {
 
     // Basic PID, zero-argument message, and severity levels.
     trace!(
-        INFO,
-        GENERAL,
+        Info,
+        General,
         "E2E app started, pid={}",
         std::process::id()
     );
-    trace!(INFO, GENERAL, "Plain message with no arguments");
-    trace!(CRITICAL, GENERAL, "Critical alert code={}", 999_u32);
-    trace!(ERROR, GENERAL, "Error occurred status={}", -1_i32);
-    trace!(WARNING, GENERAL, "Warning threshold={}", 80_u16);
+    trace!(Info, General, "Plain message with no arguments");
+    trace!(Critical, General, "Critical alert code={}", 999_u32);
+    trace!(Error, General, "Error occurred status={}", -1_i32);
+    trace!(Warning, General, "Warning threshold={}", 80_u16);
 
     // Booleans and string representations (including empty string).
     // Use `CString::from` rather than `CString::new(...).expect(...)` to avoid
@@ -116,8 +117,8 @@ fn main() {
     let owned_cstr = CString::from(c"c-owned");
     let owned_str = String::from("owned-str");
     trace!(
-        INFO,
-        LITERALS,
+        Info,
+        Literals,
         "Flags and strings: ok={}, fail={}, cstr={}, cstring={}, str={}, owned={}, empty=[{}]",
         true,
         false,
@@ -130,8 +131,8 @@ fn main() {
 
     // Signed and unsigned literals (ASCII chars for i8/u8 which format with !c!).
     trace!(
-        INFO,
-        LITERALS,
+        Info,
+        Literals,
         "Signed literals: i8={}, i16={}, i32={}, i64={}, isize={}",
         b'A' as i8,
         -1600_i16,
@@ -140,8 +141,8 @@ fn main() {
         -42_isize
     );
     trace!(
-        INFO,
-        LITERALS,
+        Info,
+        Literals,
         "Unsigned literals: u8={}, u16={}, u32={}, u64={}, usize={}",
         b'Z',
         60_000_u16,
@@ -164,8 +165,8 @@ fn main() {
     let custom_field = CustomHexField::new(0xDEAD_BEEF);
 
     trace!(
-        INFO,
-        VARIABLES,
+        Info,
+        Variables,
         "Signed variables and ref: v1={}, v2={}, v3={}, v4={}, v5={}, ref_v3={}",
         v1,
         v2,
@@ -175,8 +176,8 @@ fn main() {
         &v3
     );
     trace!(
-        INFO,
-        VARIABLES,
+        Info,
+        Variables,
         "Unsigned variables and custom: u1={}, u2={}, u3={}, u4={}, u5={}, custom={}",
         u1,
         u2,
@@ -189,8 +190,8 @@ fn main() {
     // Custom derived enum fields.
     let e1 = SampleByteState::Ready;
     trace!(
-        INFO,
-        ENUMS,
+        Info,
+        Enums,
         "Custom enums: byte={}, short={}, long={}, implicit={}, mixed={}",
         e1,
         SampleShortState::Warning,
@@ -199,13 +200,13 @@ fn main() {
         SampleMixedState::Failed
     );
 
-    // Repeated VERBOSE emissions from the same call site.
+    // Repeated Verbose emissions from the same call site.
     let mut total = 0_u64;
     for item in 1..=5_u32 {
         total += u64::from(item);
         trace!(
-            VERBOSE,
-            WORK,
+            Verbose,
+            Work,
             "Processed item={}, running total={}",
             item,
             total
@@ -222,7 +223,7 @@ fn main() {
     trace_generic_values(i32::MAX, i16::MAX);
     trace_generic_values(u32::MAX, u16::MAX);
 
-    trace!(INFO, EXTRA, "Secondary extra message: tag={}", "done");
+    trace!(Info, Extra, "Secondary extra message: tag={}", "done");
 
     // SAFETY: All tracing above is synchronous and has completed.
     unsafe { wpp_tracing::cleanup() };
@@ -230,8 +231,8 @@ fn main() {
 
 fn trace_generic_values<T: wpp::IntoWppField, U: wpp::IntoWppField>(first: T, second: U) {
     trace!(
-        INFO,
-        GENERICS,
+        Info,
+        Generics,
         "Generic values: first={}, second={}",
         first,
         second

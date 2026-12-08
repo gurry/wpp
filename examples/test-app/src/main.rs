@@ -3,7 +3,9 @@
 #![feature(codeview_annotation)]
 #![feature(core_os)]
 
-use wpp::wpp_control_guids;
+use wpp::{Level::*, trace, wpp_control_guids};
+use TestApp::Keyword::*;
+use SecondProvider::Keyword::*;
 
 const SOME_CONST_VALUE: usize = 1024 * 40;
 
@@ -61,16 +63,16 @@ enum SampleMixedState {
 // WPP control GUIDs declaration
 wpp_control_guids!(
     TestApp "34746ee9-2982-4967-aac1-fece7a3dfc3c" {
-        GENERAL,
-        LITERALS,
-        VARIABLES,
-        WDF_TYPES,
-        ENUMS,
-        WORK,
+        General,
+        Literals,
+        Variables,
+        WdfTypes,
+        Enums,
+        Work,
     }
     SecondProvider "c5a04b92-0ed8-45ec-9732-aa27fdc95e45" {
-        GENERICS,
-        DEFAULT
+        Generics,
+        Default
     }
 );
 
@@ -81,21 +83,21 @@ struct SampleStruct {
 
 impl SampleStruct {
     fn trace_assoc() {
-        trace!(INFO, GENERAL, "trace statement in associated func of a struct")
+        trace!(Info, General, "trace statement in associated func of a struct")
     }
 
     fn trace(&self) {
-        trace!(INFO, GENERAL, "trace statement in instance method of a struct");
+        trace!(Info, General, "trace statement in instance method of a struct");
     }
 }
 
 trait SampleTrait {
     fn trace_trait_method(&self) {
-        trace!(INFO, GENERAL, "trace statement in trait method");
+        trace!(Info, General, "trace statement in trait method");
     }
 
     fn trace_trait_assoc() {
-        trace!(INFO, GENERAL, "trace statement in trait associated method");
+        trace!(Info, General, "trace statement in trait associated method");
     }
 }
 
@@ -106,29 +108,29 @@ fn main() -> Result<(), &'static str> {
     unsafe { wpp_tracing::init() };
 
     trace!(
-        INFO,
-        GENERAL,
+        Info,
+        General,
         "User-mode app started, pid={}",
         std::process::id()
     );
     
     // Boolean and C-string fields.
     trace!(
-        INFO, LITERALS,
+        Info, Literals,
         "Flags: initialized={}, safe_mode={}, build={}",
         true, false, c"safe-rust"
     );
     
     // Signed integer widths.
     trace!(
-        INFO, LITERALS,
+        Info, Literals,
         "Direct Signed literals: i8={}, i16={}, i32={}, i64={}, isize={}",
         -8_i8, -1600_i16, -320_000_i32, -64_000_000_000_i64, -42_isize
     );
 
     // Unsigned integer widths.
     trace!(
-        INFO, LITERALS,
+        Info, Literals,
         "Direct Unsigned literals: u8={}, u16={}, u32={}, u64={}, usize={}",
         200_u8, 60_000_u16, 4_000_000_000_u32, 18_000_000_000_000_000_000_u64, SOME_CONST_VALUE
     );
@@ -145,13 +147,13 @@ fn main() -> Result<(), &'static str> {
     let u5: usize = SOME_CONST_VALUE;
 
     trace!(
-        INFO, VARIABLES,
+        Info, Variables,
         "Signed literal variables: v1={}, v2={}, v3={}, v4={}, v5={}",
         v1, v2, v3, v4, v5
     );
 
     trace!(
-        INFO, VARIABLES,
+        Info, Variables,
         "Unsigned literal variables: u1={}, u2={}, u3={}, u4={}, u5={}",
         u1, u2, u3, u4, u5
     );
@@ -159,7 +161,7 @@ fn main() -> Result<(), &'static str> {
     // Custom enum fields
     let e1 = SampleByteState::Ready;
     trace!(
-        INFO, ENUMS,
+        Info, Enums,
         "Custom enums: byte={}, short={}, long={}, implicit={}, mixed={}",
         e1,
         SampleShortState::Warning,
@@ -173,20 +175,20 @@ fn main() -> Result<(), &'static str> {
     for item in 1..=5_u32 {
         total += u64::from(item);
         trace!(
-            VERBOSE,
-            WORK, "Processed item={}, running total={}", item, total
+            Verbose,
+            Work, "Processed item={}, running total={}", item, total
         );
     }
 
     let name = "test-app";
     trace!(
-        INFO,
-        LITERALS, "Done: name={}, total={}, ok={}", name, total, true
+        Info,
+        Literals, "Done: name={}, total={}, ok={}", name, total, true
     );
 
     trace!(
-        INFO,
-        LITERALS, "sample trace from app: name={}, ok={}", name, true
+        Info,
+        Literals, "sample trace from app: name={}, ok={}", name, true
     );
 
     // Generics
@@ -206,9 +208,6 @@ fn main() -> Result<(), &'static str> {
     let v2 = u16::MAX;
     trace_generic_values(v1, v2);
 
-    // Trace statement without a keyword, using the default provider.
-    trace!(INFO, "Default provider message without keyword");
-
     let sample = SampleStruct { name: "sample" };
     sample.trace();
     SampleStruct::trace_assoc();
@@ -223,7 +222,7 @@ fn main() -> Result<(), &'static str> {
 
 fn trace_generic_values<T: wpp::IntoWppField, U: wpp::IntoWppField>(first: T, second: U) {
     trace!(
-        INFO, GENERICS,
+        Info, Generics,
         "Generic values: first={}, second={}",
         first, second
     );
