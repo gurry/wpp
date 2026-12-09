@@ -44,6 +44,7 @@ impl IfrState {
 // -- WPP control block types -------------------------------------------------
 
 #[repr(C)]
+#[allow(non_snake_case)]
 pub union WPP_PROJECT_CONTROL_BLOCK {
     pub Control: mem::ManuallyDrop<WPP_TRACE_CONTROL_BLOCK>,
     ReserveSpace: [u8; mem::size_of::<WPP_TRACE_CONTROL_BLOCK>()],
@@ -51,6 +52,7 @@ pub union WPP_PROJECT_CONTROL_BLOCK {
 
 #[cfg(feature = "kernel_mode")]
 #[repr(C)]
+#[allow(non_snake_case)]
 pub struct WPP_TRACE_CONTROL_BLOCK {
     Callback: Option<
         unsafe extern "C" fn(
@@ -102,6 +104,7 @@ impl WPP_TRACE_CONTROL_BLOCK {
 
 #[cfg(not(feature = "kernel_mode"))]
 #[repr(C)]
+#[allow(non_snake_case)]
 pub struct WPP_TRACE_CONTROL_BLOCK {
     pub Next: *const WPP_TRACE_CONTROL_BLOCK,
     UmRegistrationHandle: u64,
