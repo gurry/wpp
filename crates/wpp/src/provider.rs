@@ -117,6 +117,13 @@ impl ProviderState {
     }
 }
 
+// Implemented only to please clippy
+impl Default for ProviderState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// ETW enable callback invoked by the kernel when a trace controller
 /// enables or disables this provider.
 ///

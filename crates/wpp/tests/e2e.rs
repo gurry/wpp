@@ -795,7 +795,7 @@ fn find_wdk_tool(name: &str) -> PathBuf {
                     Some((ver, path))
                 })
                 .collect();
-            versioned_dirs.sort_by(|a, b| b.0.cmp(&a.0));
+            versioned_dirs.sort_by_key(|a| std::cmp::Reverse(a.0));
 
             let mut search_roots: Vec<PathBuf> =
                 versioned_dirs.into_iter().map(|(_, p)| p).collect();

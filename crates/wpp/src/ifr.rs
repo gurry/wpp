@@ -22,13 +22,13 @@ pub const INITIALIZED: u8 = 2;
 /// `WppAutoLogTrace` to record trace events into the IFR circular buffer.
 #[doc(hidden)]
 pub struct IfrState {
-    pub auto_log_context: AtomicPtr<core::ffi::c_void>,
-    pub init_state: AtomicU8,
+pub auto_log_context: AtomicPtr<core::ffi::c_void>,
+pub init_state: AtomicU8,
 }
 
 impl IfrState {
-    pub const fn new() -> Self {
-        Self {
+pub const fn new() -> Self {
+    Self {
             auto_log_context: AtomicPtr::new(ptr::null_mut()),
             init_state: AtomicU8::new(UNINITIALIZED),
         }
@@ -38,6 +38,13 @@ impl IfrState {
     #[inline]
     pub fn auto_log_context(&self) -> *mut core::ffi::c_void {
         self.auto_log_context.load(Ordering::Relaxed)
+    }
+}
+
+// Implemented only to please clippy
+impl Default for IfrState {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
