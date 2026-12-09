@@ -177,6 +177,7 @@ fn generate_for_location(
 
         let __wpp_event_id = {
             let __wpp_phantom_data = ::core::marker::PhantomData;
+            #[allow(clippy::too_many_arguments)]
             fn __wpp_infer_arg_types<#(#type_names),*>(
                 _: &::core::marker::PhantomData<(#(#type_names,)*)>,
                 #(_: &#type_names),*
@@ -513,6 +514,7 @@ mod tests {
                 let __f1 = ::wpp::IntoWppField::into_wpp_field("hello");
                 let __wpp_event_id = {
                     let __wpp_phantom_data = ::core::marker::PhantomData;
+                    #[allow(clippy::too_many_arguments)]
                     fn __wpp_infer_arg_types<__WppT0, __WppT1>(
                         _: &::core::marker::PhantomData<(__WppT0, __WppT1,)>,
                         _: &__WppT0,
