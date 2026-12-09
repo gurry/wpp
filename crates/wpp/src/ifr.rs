@@ -20,6 +20,7 @@ pub const INITIALIZED: u8 = 2;
 ///
 /// Holds the auto-log context pointer set by `start_ifr` and used by
 /// `WppAutoLogTrace` to record trace events into the IFR circular buffer.
+#[doc(hidden)]
 pub struct IfrState {
     pub auto_log_context: AtomicPtr<core::ffi::c_void>,
     pub init_state: AtomicU8,
@@ -34,7 +35,6 @@ impl IfrState {
     }
 
     /// Returns the IFR auto-log context pointer.
-    #[doc(hidden)]
     #[inline]
     pub fn auto_log_context(&self) -> *mut core::ffi::c_void {
         self.auto_log_context.load(Ordering::Relaxed)
