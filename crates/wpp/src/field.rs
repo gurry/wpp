@@ -95,140 +95,6 @@ impl WppField for CString {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{
-        AnnotationString,
-        GUID,
-        IntoWppField,
-        WppField,
-        compute_decode_guid,
-        compute_event_id,
-    };
-
-    #[test]
-    fn bool_uses_wpp_item_list_format() {
-        assert_eq!(<bool as WppField>::TYPE_NAME, "ItemListByte(false,true)");
-        assert_eq!(<bool as WppField>::FORMAT_SPEC, "!s!");
-    }
-
-    #[test]
-    fn floats_use_wpp_double_format() {
-        assert_eq!(<f64 as WppField>::TYPE_NAME, "ItemDouble");
-        assert_eq!(<f64 as WppField>::FORMAT_SPEC, "!s!");
-        assert_eq!(3.25_f32.into_wpp_field(), 3.25_f64);
-        assert_eq!((&3.25_f32).into_wpp_field(), 3.25_f64);
-    }
-
-    #[test]
-    fn event_id_includes_field_types() {
-        let format = "Generic values: first={}, second={}";
-        let integer = compute_event_id(format, &["ItemLong", "ItemString"], &["!ld!", "!s!"]);
-        let irql = compute_event_id(
-            format,
-            &["ItemListByte(Low,APC,DPC)", "ItemString"],
-            &["!s!", "!s!"],
-        );
-
-        assert_ne!(integer, irql);
-    }
-
-    #[test]
-    fn event_id_includes_format_specs() {
-        let format = "value={}";
-        let signed = compute_event_id(format, &["ItemLong"], &["!ld!"]);
-        let unsigned = compute_event_id(format, &["ItemLong"], &["!lu!"]);
-
-        assert_ne!(signed, unsigned);
-    }
-
-    #[test]
-    fn event_format_line_contains_schema_id() {
-        const LINE: AnnotationString<128> = AnnotationString::event_format_line(
-            "main_rs42",
-            12345,
-            &["%0value=%10", "!ld!", "\" //   LEVEL=INFO"],
-        );
-
-        assert_eq!(
-            LINE.as_str(),
-            "#typev main_rs42 12345 \"%0value=%10!ld!\" //   LEVEL=INFO"
-        );
-    }
-
-    const PROVIDER_GUID1: GUID = GUID {
-        data1: 0xCB94_DEFB,
-        data2: 0x592A,
-        data3: 0x4509,
-        data4: [0x8F, 0x2E, 0x54, 0xF2, 0x04, 0x92, 0x96, 0x69],
-    };
-
-    const PROVIDER_GUID2: GUID = GUID {
-        data1: 0xA1B2_C3D4,
-        data2: 0xE5F6,
-        data3: 0x7890,
-        data4: [0xAB, 0xCD, 0xEF, 0x12, 0x34, 0x56, 0x78, 0x90],
-    };
-
-    #[test]
-    fn decode_guid_returns_same_guid_for_same_module_and_provider() {
-        let a = compute_decode_guid("my_crate::device", &PROVIDER_GUID1);
-        let b = compute_decode_guid("my_crate::device", &PROVIDER_GUID1);
-
-        assert_eq!(a, b);
-    }
-
-    #[test]
-    fn decode_guid_returns_different_guids_for_different_module_but_same_provider() {
-        let a = compute_decode_guid("my_crate::device", &PROVIDER_GUID1);
-        let b = compute_decode_guid("my_crate::queue", &PROVIDER_GUID1);
-
-        assert_ne!(a, b);
-    }
-
-    #[test]
-    fn decode_guid_returns_different_guids_for_same_module_but_different_provider() {
-        let a = compute_decode_guid("my_crate::device", &PROVIDER_GUID1);
-        let b = compute_decode_guid("my_crate::device", &PROVIDER_GUID2);
-
-        assert_ne!(a, b);
-    }
-
-    #[test]
-    fn decode_guid_returns_different_guids_for_different_module_and_provider() {
-        let a = compute_decode_guid("my_crate::device", &PROVIDER_GUID1);
-        let b = compute_decode_guid("my_crate::queue", &PROVIDER_GUID2);
-
-        assert_ne!(a, b);
-    }
-
-    #[test]
-    fn decode_guid_has_v4_and_rfc4122_variant_bits() {
-        let guid = compute_decode_guid("my_crate::device", &PROVIDER_GUID1);
-
-        assert_eq!(guid.data3 & 0xF000, 0x4000);
-        assert_eq!(guid.data4[0] & 0xC0, 0x80);
-    }
-
-    #[test]
-    fn tmf_header_line_formats_guid_provider_and_source_file() {
-        const GUID_WITH_LEADING_ZEROS: GUID = GUID {
-            data1: 0x04A0_00EF,
-            data2: 0x001B,
-            data3: 0x40CD,
-            data4: [0x80, 0x09, 0x01, 0x23, 0x45, 0x67, 0x89, 0xAB],
-        };
-
-        const LINE: AnnotationString<128> =
-            AnnotationString::tmf_header_line(&GUID_WITH_LEADING_ZEROS, "MyProvider", "device.rs");
-
-        assert_eq!(
-            LINE.as_str(),
-            "04a000ef-001b-40cd-8009-0123456789ab MyProvider // SRC=device.rs MJ= MN="
-        );
-    }
-}
-
 /// Fixed-capacity string assembled during const evaluation for a PDB
 /// annotation.
 #[doc(hidden)]
@@ -537,5 +403,139 @@ impl<T: WppField> IntoWppField for T {
     #[inline]
     fn into_wpp_field(self) -> Self::Output {
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        AnnotationString,
+        GUID,
+        IntoWppField,
+        WppField,
+        compute_decode_guid,
+        compute_event_id,
+    };
+
+    #[test]
+    fn bool_uses_wpp_item_list_format() {
+        assert_eq!(<bool as WppField>::TYPE_NAME, "ItemListByte(false,true)");
+        assert_eq!(<bool as WppField>::FORMAT_SPEC, "!s!");
+    }
+
+    #[test]
+    fn floats_use_wpp_double_format() {
+        assert_eq!(<f64 as WppField>::TYPE_NAME, "ItemDouble");
+        assert_eq!(<f64 as WppField>::FORMAT_SPEC, "!s!");
+        assert_eq!(3.25_f32.into_wpp_field(), 3.25_f64);
+        assert_eq!((&3.25_f32).into_wpp_field(), 3.25_f64);
+    }
+
+    #[test]
+    fn event_id_includes_field_types() {
+        let format = "Generic values: first={}, second={}";
+        let integer = compute_event_id(format, &["ItemLong", "ItemString"], &["!ld!", "!s!"]);
+        let irql = compute_event_id(
+            format,
+            &["ItemListByte(Low,APC,DPC)", "ItemString"],
+            &["!s!", "!s!"],
+        );
+
+        assert_ne!(integer, irql);
+    }
+
+    #[test]
+    fn event_id_includes_format_specs() {
+        let format = "value={}";
+        let signed = compute_event_id(format, &["ItemLong"], &["!ld!"]);
+        let unsigned = compute_event_id(format, &["ItemLong"], &["!lu!"]);
+
+        assert_ne!(signed, unsigned);
+    }
+
+    #[test]
+    fn event_format_line_contains_schema_id() {
+        const LINE: AnnotationString<128> = AnnotationString::event_format_line(
+            "main_rs42",
+            12345,
+            &["%0value=%10", "!ld!", "\" //   LEVEL=INFO"],
+        );
+
+        assert_eq!(
+            LINE.as_str(),
+            "#typev main_rs42 12345 \"%0value=%10!ld!\" //   LEVEL=INFO"
+        );
+    }
+
+    const PROVIDER_GUID1: GUID = GUID {
+        data1: 0xCB94_DEFB,
+        data2: 0x592A,
+        data3: 0x4509,
+        data4: [0x8F, 0x2E, 0x54, 0xF2, 0x04, 0x92, 0x96, 0x69],
+    };
+
+    const PROVIDER_GUID2: GUID = GUID {
+        data1: 0xA1B2_C3D4,
+        data2: 0xE5F6,
+        data3: 0x7890,
+        data4: [0xAB, 0xCD, 0xEF, 0x12, 0x34, 0x56, 0x78, 0x90],
+    };
+
+    #[test]
+    fn decode_guid_returns_same_guid_for_same_module_and_provider() {
+        let a = compute_decode_guid("my_crate::device", &PROVIDER_GUID1);
+        let b = compute_decode_guid("my_crate::device", &PROVIDER_GUID1);
+
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn decode_guid_returns_different_guids_for_different_module_but_same_provider() {
+        let a = compute_decode_guid("my_crate::device", &PROVIDER_GUID1);
+        let b = compute_decode_guid("my_crate::queue", &PROVIDER_GUID1);
+
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn decode_guid_returns_different_guids_for_same_module_but_different_provider() {
+        let a = compute_decode_guid("my_crate::device", &PROVIDER_GUID1);
+        let b = compute_decode_guid("my_crate::device", &PROVIDER_GUID2);
+
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn decode_guid_returns_different_guids_for_different_module_and_provider() {
+        let a = compute_decode_guid("my_crate::device", &PROVIDER_GUID1);
+        let b = compute_decode_guid("my_crate::queue", &PROVIDER_GUID2);
+
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn decode_guid_has_v4_and_rfc4122_variant_bits() {
+        let guid = compute_decode_guid("my_crate::device", &PROVIDER_GUID1);
+
+        assert_eq!(guid.data3 & 0xF000, 0x4000);
+        assert_eq!(guid.data4[0] & 0xC0, 0x80);
+    }
+
+    #[test]
+    fn tmf_header_line_formats_guid_provider_and_source_file() {
+        const GUID_WITH_LEADING_ZEROS: GUID = GUID {
+            data1: 0x04A0_00EF,
+            data2: 0x001B,
+            data3: 0x40CD,
+            data4: [0x80, 0x09, 0x01, 0x23, 0x45, 0x67, 0x89, 0xAB],
+        };
+
+        const LINE: AnnotationString<128> =
+            AnnotationString::tmf_header_line(&GUID_WITH_LEADING_ZEROS, "MyProvider", "device.rs");
+
+        assert_eq!(
+            LINE.as_str(),
+            "04a000ef-001b-40cd-8009-0123456789ab MyProvider // SRC=device.rs MJ= MN="
+        );
     }
 }
