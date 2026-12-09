@@ -361,7 +361,7 @@ pub trait IntoWppField {
 }
 
 // TODO: Can't we directly implement WppField on &str?
-impl<'a> IntoWppField for &'a str {
+impl IntoWppField for &str {
     type Output = CString;
 
     #[inline]
