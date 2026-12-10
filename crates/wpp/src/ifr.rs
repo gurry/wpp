@@ -150,6 +150,10 @@ static mut WPP_DRIVER_OBJ: *mut core::ffi::c_void = ptr::null_mut();
 // -- FFI ---------------------------------------------------------------------
 
 #[cfg_attr(
+    all(feature = "ifr", feature = "kernel_mode"),
+    link(name = "WppRecorder", kind = "dylib")
+)]
+#[cfg_attr(
     all(feature = "ifr", not(feature = "kernel_mode")),
     link(name = "WppRecorderUM", kind = "dylib")
 )]

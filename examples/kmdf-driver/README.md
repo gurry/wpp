@@ -1,68 +1,58 @@
 # KMDF Driver
 
-A sample driver written in 100% safe Rust demonstrating request processing and cancellation. It mimics the behaviour of the [KMDF Echo Sample](https://github.com/microsoft/Windows-driver-samples/tree/main/general/echo/kmdf) driver in C.
+A skeleton KMDF driver based on
+[`windows-drivers-rs`](https://github.com/microsoft/windows-drivers-rs/tree/main/examples/sample-kmdf-driver)
+demonstrating WPP tracing for both ETW and IFR.
 
-When a write request arrives it stores the request in context object and starts a timer. When the timer fires it completes the request. This simulates I/O processing on real hardware. At any time before its completion the request can be cancelled.
-
-This sample shows how Rust:
-- Enforces a lock on the request object and thus eliminates concurrency issues between completion and cancellation.
-- Removes the possibility of double completions through its unique ownership semantics
-- Ensures all locks are automatically released when the surrounding scope ends
-- Ensures that only the correct type of arguments are passed to functions with its stronger typing
-- Eliminates any possibility of null or dangling pointers anywhere in the code
+It creates a WDF driver and device and traces driver entry, device creation,
+errors, and unload.
 
 ## Build
+
 ### Prerequisites
 
-* WDK environment (either via eWDK or installed WDK)
-* LLVM (verified with 17.0.6; LLVM 22 is not compatible with the `bindgen` version used by `wdk-sys`)
-* Nightly Rust toolchain
+* WDK environment (either via eWDK or an installed WDK and Visual Studio C++ build tools)
+* LLVM / `libclang` (set `LIBCLANG_PATH` if not on `PATH`)
+* Nightly Rust toolchain (required for `#![feature(codeview_annotation)]`)
+* (Optional) [`cargo-wdk`](https://crates.io/crates/cargo-wdk) for building and packaging
 
-Once prerequisites are installed, run `cargo +nightly build` in this directory to build the driver.
+To compile only, run `cargo +nightly build` in this directory.
 
-`wdf` and `wdk-build` come from the [`wdf-wpp-rust-native-frontend-impl-3` branch of windows-drivers-rs](https://github.com/krishnakumar4a4/windows-drivers-rs/tree/wdf-wpp-rust-native-frontend-impl-3), with `wpp` patched to use the crate from this repository. Packaging (`cargo make`) relies on makefiles from windows-drivers-rs that are not part of this repository.
+To build and package the driver and test certificate, run:
+
+```powershell
+cargo +nightly wdk build --sample
+```
+
+The driver package is emitted at `target\<profile>\kmdf_driver_package`.
 
 ## Install
 
-1. Copy the following to the DUT (Device Under Test: the computer you want to test the driver on):
-   1. The driver `package` folder located in the [Cargo Output Directory](https://doc.rust-lang.org/cargo/guide/build-cache.html). The Cargo Output Directory changes based off of build profile, target architecture, etc.
-     * Ex. `<REPO_ROOT>\target\x86_64-pc-windows-msvc\debug\package`, `<REPO_ROOT>\target\x86_64-pc-windows-msvc\release\package`, `<REPO_ROOT>\target\aarch64-pc-windows-msvc\debug\package`, `<REPO_ROOT>\target\aarch64-pc-windows-msvc\release\package`,
-     `<REPO_ROOT>\target\debug\package`,
-     `<REPO_ROOT>\target\release\package`
-   2. The version of `devgen.exe` from the WDK Developer Tools that matches the arcihtecture of your DUT
-     * Ex. `C:\Program Files\Windows Kits\10\Tools\10.0.22621.0\x64\devgen.exe`. Note: This path will vary based off your WDK environment
-2. Install the Certificate on the DUT:
-   1. Double click the certificate
-   2. Click Install Certificate
-   3. Store Location: Local Machine -> Next
-   4. Place all certificates in the following Store -> Browse -> Trusted Root Certification Authorities -> Ok -> Next
-   5. Repeat 2-4 for Store -> Browse -> Trusted Publishers -> Ok -> Next
-   6. Finish
+1. Copy the packaged driver directory (`target\<profile>\kmdf_driver_package`)
+   and `devgen.exe` from the WDK Developer Tools to the device under test (DUT).
+2. Install `WDRLocalTestCert.cer` from the package directory on the DUT into
+   both **Trusted Root Certification Authorities** and **Trusted Publishers**
+   (Local Machine).
 3. Install the driver:
    * In the package directory, run: `pnputil.exe /add-driver kmdf_driver.inf /install`
 4. Create a software device:
-   * In the directory that `devgen.exe` was copied to, run: `devgen.exe /add /hardwareid "root\KMDF_DRIVER_HW_ID"`
+   * Run: `devgen.exe /add /hardwareid "root\KMDF_DRIVER_HW_ID"`
 
-## Test
+## Capturing Traces
 
-In order to see the driver in action you will have to send I/O requests to it. For that use the `sample-test` application located at `../sample-test` relative to this directory.
+Run from an elevated prompt on the DUT to capture ETW traces:
 
-Build that app by executing `cargo build` and then run it as below:
-* Copy the binary `sample-test.exe` to the DUT
-* Make sure you have printing enabled in DebugView or WinDbg (see below for how to do that)
-* Run the command `sample-test.exe 2aa02ab1-c26e-431b-8efe-85ee8de102e4`.
+```powershell
+logman start kmdf-wpp -p "{f6912289-953b-48fa-b213-44bf82ae9623}" 0xffffffff 5 -o kmdf-wpp.etl -ets
+# Load/exercise/unload the driver
+logman stop kmdf-wpp -ets
+```
 
-You will see the driver print that it has received the request and after a few seconds it will print lines indicating that the timer has fired and the request is completed
+Extract TMF files from the matching PDB and decode the capture using the WDK
+tools:
 
-If you want to cancel the request, press CTRL+C in the console where you are running `sample-test.exe` and you should see the driver indicating that the request was cancelled. The timer will still fire, but this time it will print that the request is already completed and not try to complete it.
-
-
-### Capturing Print Lines
-To capture prints:
-* Start [DebugView](https://learn.microsoft.com/en-us/sysinternals/downloads/debugview)
-  1. Enable `Capture Kernel`
-  2. Enable `Enable Verbose Kernel Output`
-* Alternatively, you can see prints in an active Windbg session.
-  1. Attach WinDbg
-  2. `ed nt!Kd_DEFAULT_Mask 0xFFFFFFFF`
+```powershell
+tracepdb.exe -f .\target\debug\kmdf_driver.pdb -p .\tmf
+tracefmt.exe kmdf-wpp.etl -p .\tmf -o kmdf-wpp.txt -nosummary
+```
 
