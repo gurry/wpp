@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - test-windows-11-arm-e2e
   workflow_dispatch:
 
 permissions:
@@ -15,122 +16,58 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  fmt:
-    name: Format check
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Install nightly Rust toolchain
-        uses: dtolnay/rust-toolchain@nightly
-        with:
-          components: rustfmt
-
-      - name: Check formatting
-        run: |
-          cargo fmt --all -- --check
-          cargo fmt --manifest-path examples/kmdf-driver/Cargo.toml -- --check
-          cargo fmt --manifest-path examples/umdf-driver/Cargo.toml -- --check
-          cargo fmt --manifest-path examples/test-app/Cargo.toml -- --check
-          cargo fmt --manifest-path crates/wpp/tests/fixtures/test-app/Cargo.toml -- --check
-
-  test:
-    name: Unit tests
-    runs-on: windows-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Install stable Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Install WDK
-        id: wdk
-        uses: ./.github/actions/install-wdk
-
-      - name: Set WppRecorder lib paths
-        shell: pwsh
-        env:
-          WDK_LIB_DIR: ${{ steps.wdk.outputs.wdk-lib-dir }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $umLibDir = Join-Path $env:WDK_LIB_DIR 'um\x64'
-          $kmLibDir = Join-Path $env:WDK_LIB_DIR 'km\x64'
-
-          if (-not (Test-Path -LiteralPath (Join-Path $umLibDir 'WppRecorderUM.lib') -PathType Leaf)) {
-            throw "Unable to locate WppRecorderUM.lib in '$umLibDir'."
-          }
-          if (-not (Test-Path -LiteralPath (Join-Path $kmLibDir 'WppRecorder.lib') -PathType Leaf)) {
-            throw "Unable to locate WppRecorder.lib in '$kmLibDir'."
-          }
-
-          Write-Host "Using WDK user-mode lib directory: $umLibDir"
-          Write-Host "Using WDK kernel-mode lib directory: $kmLibDir"
-          "RUSTFLAGS=-L native=$umLibDir -L native=$kmLibDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-
-      - name: Cache Cargo artifacts
-        uses: Swatinem/rust-cache@v2
-
-      - name: Run tests (default features)
-        run: cargo test --locked
-
-      - name: Run tests (ifr)
-        run: cargo test --locked --features ifr
-
-      - name: Run tests (kernel_mode)
-        run: cargo test --locked --features kernel_mode
-
-      - name: Run tests (all features)
-        run: cargo test --locked --all-features
-
-  examples:
-    name: Build examples
-    runs-on: windows-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Install nightly Rust toolchain
-        uses: dtolnay/rust-toolchain@nightly
-
-      - name: Install WDK
-        id: wdk
-        uses: ./.github/actions/install-wdk
-
-      - name: Cache Cargo artifacts
-        uses: Swatinem/rust-cache@v2
-        env:
-          WDKContentRoot: ${{ steps.wdk.outputs.wdk-content-root }}
-        with:
-          env-vars: WDKContentRoot
-          workspaces: |
-            examples/test-app
-            examples/kmdf-driver
-            examples/umdf-driver
-
-      - name: Build test-app
-        working-directory: examples/test-app
-        run: cargo build --locked
-
-      - name: Build kmdf-driver
-        working-directory: examples/kmdf-driver
-        env:
-          WDKContentRoot: ${{ steps.wdk.outputs.wdk-content-root }}
-        run: cargo build --locked
-
-      - name: Build umdf-driver
-        working-directory: examples/umdf-driver
-        env:
-          WDKContentRoot: ${{ steps.wdk.outputs.wdk-content-root }}
-        run: cargo build --locked
-
   e2e:
-    name: E2E tests
-    runs-on: windows-latest
+    name: E2E tests (windows-11-arm)
+    runs-on: windows-11-arm
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Runner diagnostics and Feature_ModernWpp probe
+        shell: pwsh
+        run: |
+          $os = Get-CimInstance Win32_OperatingSystem
+          $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+          Write-Host "OS: $($os.Caption) | Version: $($os.Version) | Build: $($cv.CurrentBuild).$($cv.UBR) | DisplayVersion: $($cv.DisplayVersion)"
+          Write-Host "Arch: $env:PROCESSOR_ARCHITECTURE | Rustup: $(Get-Command rustup -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)"
+
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class ModernWppProbe {
+              [DllImport("advapi32.dll")]
+              public static extern uint EventRegister(ref Guid ProviderId, IntPtr EnableCallback, IntPtr CallbackContext, out ulong RegHandle);
+              [DllImport("advapi32.dll")]
+              public static extern uint EventUnregister(ulong RegHandle);
+              [DllImport("advapi32.dll")]
+              public static extern uint EventSetInformation(ulong RegHandle, uint InformationClass, IntPtr EventInformation, uint InformationLength);
+          }
+          '@
+          $guid = [Guid]::NewGuid()
+          [uint64]$handle = 0
+          $reg = [ModernWppProbe]::EventRegister([ref]$guid, [IntPtr]::Zero, [IntPtr]::Zero, [ref]$handle)
+          Write-Host "EventRegister status: $reg (handle=$handle)"
+          if ($reg -eq 0) {
+              $st4 = [ModernWppProbe]::EventSetInformation($handle, 4, [IntPtr]::Zero, 0)
+              Write-Host ("EventSetInformation(class=4 / ModernWpp) status: {0} (0x{0:X8})" -f $st4)
+              $buf = [System.Runtime.InteropServices.Marshal]::AllocHGlobal(1)
+              try {
+                  [System.Runtime.InteropServices.Marshal]::WriteByte($buf, 1)
+                  $st3 = [ModernWppProbe]::EventSetInformation($handle, 3, $buf, 1)
+                  Write-Host ("EventSetInformation(class=3 / UseDescriptorType) status: {0} (0x{0:X8})" -f $st3)
+              } finally {
+                  [System.Runtime.InteropServices.Marshal]::FreeHGlobal($buf)
+                  [void][ModernWppProbe]::EventUnregister($handle)
+              }
+          }
+
+          $kitsBin = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+          if (Test-Path -LiteralPath $kitsBin) {
+              Write-Host "Windows Kits bin versions:"
+              Get-ChildItem -LiteralPath $kitsBin -Directory | ForEach-Object { Write-Host "  $($_.FullName)" }
+          } else {
+              Write-Host "Windows Kits bin NOT found at $kitsBin"
+          }
 
       - name: Install stable Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -148,20 +85,24 @@ jobs:
 
           function Find-TracingToolsDir {
             param([string[]]$SearchRoots)
+            $archOrder = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { @('arm64', 'x64', 'x86') } else { @('x64', 'x86', 'arm64') }
             foreach ($root in $SearchRoots) {
               if (-not (Test-Path -LiteralPath $root -PathType Container)) { continue }
               $candidates = Get-ChildItem -LiteralPath $root -Recurse -Filter 'tracepdb.exe' -File -ErrorAction SilentlyContinue |
                 Where-Object {
-                  $_.DirectoryName -match '[\\/]x64$' -and
+                  $_.DirectoryName -match '[\\/](arm64|x64|x86)$' -and
                   (Test-Path -LiteralPath (Join-Path $_.DirectoryName 'tracefmt.exe') -PathType Leaf)
                 } |
-                Sort-Object {
-                  if ($_.FullName -match '(\d+\.\d+\.\d+\.\d+)') {
-                    [version]$Matches[1]
-                  } else {
-                    [version]'0.0.0.0'
-                  }
-                } -Descending
+                Sort-Object @(
+                  @{ Expression = {
+                      if ($_.FullName -match '(\d+\.\d+\.\d+\.\d+)') { [version]$Matches[1] } else { [version]'0.0.0.0' }
+                    }; Descending = $true },
+                  @{ Expression = {
+                      $arch = (Split-Path -Leaf $_.DirectoryName).ToLowerInvariant()
+                      $idx = [array]::IndexOf($archOrder, $arch)
+                      if ($idx -lt 0) { 99 } else { $idx }
+                    }; Descending = $false }
+                )
               if ($candidates) {
                 return $candidates[0].DirectoryName
               }
