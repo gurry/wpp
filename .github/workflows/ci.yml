@@ -35,6 +35,35 @@ jobs:
           cargo fmt --manifest-path examples/test-app/Cargo.toml -- --check
           cargo fmt --manifest-path crates/wpp/tests/fixtures/test-app/Cargo.toml -- --check
 
+  clippy:
+    name: Clippy
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install nightly Rust toolchain
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: clippy
+
+      - name: Install WDK
+        id: wdk
+        uses: ./.github/actions/install-wdk
+
+      - name: Run clippy
+        env:
+          WDKContentRoot: ${{ steps.wdk.outputs.wdk-content-root }}
+        run: |
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo clippy --locked --workspace --all-targets --features ifr -- -D warnings
+          cargo clippy --locked --workspace --all-targets --features kernel_mode -- -D warnings
+          cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+          cargo clippy --locked --manifest-path examples/kmdf-driver/Cargo.toml --all-targets --all-features -- -D warnings
+          cargo clippy --locked --manifest-path examples/umdf-driver/Cargo.toml --all-targets --all-features -- -D warnings
+          cargo clippy --locked --manifest-path examples/test-app/Cargo.toml --all-targets --all-features -- -D warnings
+          cargo clippy --locked --manifest-path crates/wpp/tests/fixtures/test-app/Cargo.toml --all-targets --all-features -- -D warnings
+
   test:
     name: Unit tests
     runs-on: windows-latest
