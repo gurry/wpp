@@ -20,6 +20,7 @@ pub const INITIALIZED: u8 = 2;
 ///
 /// Holds the auto-log context pointer set by `start_ifr` and used by
 /// `WppAutoLogTrace` to record trace events into the IFR circular buffer.
+#[doc(hidden)]
 pub struct IfrState {
     pub auto_log_context: AtomicPtr<core::ffi::c_void>,
     pub init_state: AtomicU8,
@@ -34,16 +35,23 @@ impl IfrState {
     }
 
     /// Returns the IFR auto-log context pointer.
-    #[doc(hidden)]
     #[inline]
     pub fn auto_log_context(&self) -> *mut core::ffi::c_void {
         self.auto_log_context.load(Ordering::Relaxed)
     }
 }
 
+// Implemented only to please clippy
+impl Default for IfrState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 // -- WPP control block types -------------------------------------------------
 
 #[repr(C)]
+#[allow(non_snake_case)]
 pub union WPP_PROJECT_CONTROL_BLOCK {
     pub Control: mem::ManuallyDrop<WPP_TRACE_CONTROL_BLOCK>,
     ReserveSpace: [u8; mem::size_of::<WPP_TRACE_CONTROL_BLOCK>()],
@@ -51,6 +59,7 @@ pub union WPP_PROJECT_CONTROL_BLOCK {
 
 #[cfg(feature = "kernel_mode")]
 #[repr(C)]
+#[allow(non_snake_case)]
 pub struct WPP_TRACE_CONTROL_BLOCK {
     Callback: Option<
         unsafe extern "C" fn(
@@ -102,6 +111,7 @@ impl WPP_TRACE_CONTROL_BLOCK {
 
 #[cfg(not(feature = "kernel_mode"))]
 #[repr(C)]
+#[allow(non_snake_case)]
 pub struct WPP_TRACE_CONTROL_BLOCK {
     pub Next: *const WPP_TRACE_CONTROL_BLOCK,
     UmRegistrationHandle: u64,

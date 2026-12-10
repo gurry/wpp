@@ -11,6 +11,7 @@ use crate::GUID;
 
 /// ETW event descriptor.
 #[repr(C)]
+#[allow(non_snake_case)]
 pub struct EVENT_DESCRIPTOR {
     pub Id: u16,
     pub Version: u8,
@@ -23,6 +24,7 @@ pub struct EVENT_DESCRIPTOR {
 
 /// ETW event data descriptor — points to one event field's data.
 #[repr(C)]
+#[allow(non_snake_case)]
 pub struct EVENT_DATA_DESCRIPTOR {
     pub Ptr: usize,
     pub Size: u32,

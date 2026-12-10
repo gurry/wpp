@@ -17,6 +17,10 @@ use syn::{
     punctuated::Punctuated,
 };
 
+// Although ETW keywords are 64-bit, TMC records
+// do not accept more than 32 bits
+const MAX_KEYWORDS: usize = u32::BITS as usize;
+
 struct Provider {
     name: ProviderName,
     control_guid: ControlGuid,
@@ -121,7 +125,6 @@ fn parse_keywords(input: ParseStream) -> Result<Vec<Keyword>> {
         return Err(content.error("expected at least one keyword"));
     }
 
-    const MAX_KEYWORDS: usize = 32; // TMC records do not accept more than 32 keywords
     Punctuated::<Ident, Token![,]>::parse_terminated(&content)?
         .into_iter()
         .enumerate()
@@ -457,10 +460,10 @@ fn generate_ifr_module(providers: &[Provider]) -> TokenStream {
     let num_controls = providers.len();
     let num_controls_lit = proc_macro2::Literal::usize_unsuffixed(num_controls);
 
-    // WPP_FLAG_LEN: max number of 32-bit flag words needed
+    // WPP_FLAG_LEN: number of 32-bit flag words needed
     let wpp_flag_len: usize = providers
         .iter()
-        .map(|p| (p.keywords.len() + 31) / 32)
+        .map(|p| p.keywords.len().div_ceil(MAX_KEYWORDS))
         .max()
         .unwrap_or(0)
         .max(1);

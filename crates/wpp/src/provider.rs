@@ -81,6 +81,7 @@ pub const fn assert_keyword<K: Keyword>(_: &K) {}
 /// This prevents double-registration and ensures safe concurrent access
 /// between `init()`, `clean_up()`, and `trace!` calls.
 // TODO: Check if this is really necessary
+#[doc(hidden)]
 pub struct ProviderState {
     pub reg_handle: AtomicU64,
     pub enabled_level: AtomicU8,
@@ -113,6 +114,13 @@ impl ProviderState {
     #[inline]
     pub fn reg_handle(&self) -> u64 {
         self.reg_handle.load(Ordering::Relaxed)
+    }
+}
+
+// Implemented only to please clippy
+impl Default for ProviderState {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

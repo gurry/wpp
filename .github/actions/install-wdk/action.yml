@@ -1,0 +1,74 @@
+name: Install WDK
+description: Install WDK via NuGet and return WDK content root and lib directory as outputs
+
+inputs:
+  version:
+    description: WDK version to install
+    required: false
+    default: '10.0.28000.3231'
+
+outputs:
+  wdk-content-root:
+    description: WDK content root
+    value: ${{ steps.install.outputs.wdk-content-root }}
+  wdk-lib-dir:
+    description: Latest versioned WDK Lib directory
+    value: ${{ steps.install.outputs.wdk-lib-dir }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install Microsoft.Windows.WDK.x64
+      id: install
+      shell: pwsh
+      env:
+        WDK_VERSION: ${{ inputs.version }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+
+        function Get-LatestVersionedDir {
+          param([string]$ParentPath, [string]$Filter)
+          Get-ChildItem -LiteralPath $ParentPath -Directory -Filter $Filter |
+            ForEach-Object {
+              if ($_.Name -match '(\d+\.\d+\.\d+\.\d+)') {
+                [pscustomobject]@{ Dir = $_; Version = [version]$Matches[1] }
+              }
+            } |
+            Sort-Object Version -Descending |
+            Select-Object -First 1 -ExpandProperty Dir
+        }
+
+        $wdkVersion = $env:WDK_VERSION
+        if ([string]::IsNullOrWhiteSpace($wdkVersion)) {
+          throw 'WDK version input is empty.'
+        }
+
+        $wdkRoot = 'C:\wdk'
+        nuget install Microsoft.Windows.WDK.x64 -Version $wdkVersion -NonInteractive -Source https://api.nuget.org/v3/index.json -OutputDirectory $wdkRoot
+        if ($LASTEXITCODE -ne 0) {
+          throw "Failed to install Microsoft.Windows.WDK.x64 $wdkVersion via NuGet (exit code $LASTEXITCODE)."
+        }
+
+        $wdkPkg = Join-Path $wdkRoot "Microsoft.Windows.WDK.x64.$wdkVersion"
+        if (-not (Test-Path -LiteralPath $wdkPkg -PathType Container)) {
+          throw "Unable to locate Microsoft.Windows.WDK.x64 package at '$wdkPkg'."
+        }
+
+        $wdkContentRoot = Join-Path $wdkPkg 'c'
+        $libRoot = Join-Path $wdkContentRoot 'Lib'
+        if (-not (Test-Path -LiteralPath $libRoot -PathType Container)) {
+          throw "Expected WDK Lib directory at '$libRoot'."
+        }
+
+        $libDir = Get-LatestVersionedDir -ParentPath $libRoot -Filter '10.*'
+        if (-not $libDir) {
+          throw "Unable to locate versioned SDK Lib directory under '$libRoot'."
+        }
+
+        Write-Host "Using WDKContentRoot: $wdkContentRoot"
+        Write-Host "Using WDK Lib directory: $($libDir.FullName)"
+
+        @(
+          "wdk-content-root=$wdkContentRoot"
+          "wdk-lib-dir=$($libDir.FullName)"
+        ) | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
