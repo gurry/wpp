@@ -127,7 +127,7 @@ jobs:
 
   e2e:
     name: E2E tests
-    runs-on: windows-latest
+    runs-on: windows-11-arm # These tests require a certain OS flag that's available only on this runner
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -146,34 +146,26 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
 
-          function Find-TracingToolsDir {
-            param([string[]]$SearchRoots)
-            foreach ($root in $SearchRoots) {
-              if (-not (Test-Path -LiteralPath $root -PathType Container)) { continue }
-              $candidates = Get-ChildItem -LiteralPath $root -Recurse -Filter 'tracepdb.exe' -File -ErrorAction SilentlyContinue |
-                Where-Object {
-                  $_.DirectoryName -match '[\\/]x64$' -and
-                  (Test-Path -LiteralPath (Join-Path $_.DirectoryName 'tracefmt.exe') -PathType Leaf)
-                } |
-                Sort-Object {
-                  if ($_.FullName -match '(\d+\.\d+\.\d+\.\d+)') {
-                    [version]$Matches[1]
-                  } else {
-                    [version]'0.0.0.0'
-                  }
-                } -Descending
-              if ($candidates) {
-                return $candidates[0].DirectoryName
-              }
-            }
-            return $null
+          $kitsBin = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+          if (-not (Test-Path -LiteralPath $kitsBin -PathType Container)) {
+            throw "Expected Windows SDK bin directory at '$kitsBin'."
           }
 
-          $kitsBin = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
-          $toolsDir = Find-TracingToolsDir -SearchRoots @($kitsBin)
+          $toolsDir = Get-ChildItem -LiteralPath $kitsBin -Directory -Filter '10.*' |
+            ForEach-Object {
+              if ($_.Name -match '(\d+\.\d+\.\d+\.\d+)') {
+                $arm64Dir = Join-Path $_.FullName 'arm64'
+                if ((Test-Path -LiteralPath (Join-Path $arm64Dir 'tracepdb.exe') -PathType Leaf) -and
+                    (Test-Path -LiteralPath (Join-Path $arm64Dir 'tracefmt.exe') -PathType Leaf)) {
+                  [pscustomobject]@{ Path = $arm64Dir; Version = [version]$Matches[1] }
+                }
+              }
+            } |
+            Sort-Object Version -Descending |
+            Select-Object -First 1 -ExpandProperty Path
 
           if (-not $toolsDir) {
-            throw "Unable to locate tracepdb.exe and tracefmt.exe under '$kitsBin'. They ship with the Windows SDK."
+            throw "Unable to locate tracepdb.exe and tracefmt.exe under '$kitsBin'."
           }
 
           Write-Host "Using tracing tools from: $toolsDir"
