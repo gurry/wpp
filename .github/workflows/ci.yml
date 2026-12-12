@@ -28,12 +28,8 @@ jobs:
           components: rustfmt
 
       - name: Check formatting
-        run: |
-          cargo fmt --all -- --check
-          cargo fmt --manifest-path examples/kmdf-driver/Cargo.toml -- --check
-          cargo fmt --manifest-path examples/umdf-driver/Cargo.toml -- --check
-          cargo fmt --manifest-path examples/test-app/Cargo.toml -- --check
-          cargo fmt --manifest-path crates/wpp/tests/fixtures/test-app/Cargo.toml -- --check
+        shell: pwsh
+        run: ./build.ps1 -Task fmtcheck
 
   clippy:
     name: Clippy
@@ -48,21 +44,12 @@ jobs:
           components: clippy
 
       - name: Install WDK
-        id: wdk
-        uses: ./.github/actions/install-wdk
+        shell: pwsh
+        run: ./build.ps1 -Task install-wdk
 
       - name: Run clippy
-        env:
-          WDKContentRoot: ${{ steps.wdk.outputs.wdk-content-root }}
-        run: |
-          cargo clippy --locked --workspace --all-targets -- -D warnings
-          cargo clippy --locked --workspace --all-targets --features ifr -- -D warnings
-          cargo clippy --locked --workspace --all-targets --features kernel_mode -- -D warnings
-          cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-          cargo clippy --locked --manifest-path examples/kmdf-driver/Cargo.toml --all-targets --all-features -- -D warnings
-          cargo clippy --locked --manifest-path examples/umdf-driver/Cargo.toml --all-targets --all-features -- -D warnings
-          cargo clippy --locked --manifest-path examples/test-app/Cargo.toml --all-targets --all-features -- -D warnings
-          cargo clippy --locked --manifest-path crates/wpp/tests/fixtures/test-app/Cargo.toml --all-targets --all-features -- -D warnings
+        shell: pwsh
+        run: ./build.ps1 -Task clippy
 
   test:
     name: Unit tests
@@ -75,43 +62,15 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Install WDK
-        id: wdk
-        uses: ./.github/actions/install-wdk
-
-      - name: Set WppRecorder lib paths
         shell: pwsh
-        env:
-          WDK_LIB_DIR: ${{ steps.wdk.outputs.wdk-lib-dir }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $umLibDir = Join-Path $env:WDK_LIB_DIR 'um\x64'
-          $kmLibDir = Join-Path $env:WDK_LIB_DIR 'km\x64'
-
-          if (-not (Test-Path -LiteralPath (Join-Path $umLibDir 'WppRecorderUM.lib') -PathType Leaf)) {
-            throw "Unable to locate WppRecorderUM.lib in '$umLibDir'."
-          }
-          if (-not (Test-Path -LiteralPath (Join-Path $kmLibDir 'WppRecorder.lib') -PathType Leaf)) {
-            throw "Unable to locate WppRecorder.lib in '$kmLibDir'."
-          }
-
-          Write-Host "Using WDK user-mode lib directory: $umLibDir"
-          Write-Host "Using WDK kernel-mode lib directory: $kmLibDir"
-          "RUSTFLAGS=-L native=$umLibDir -L native=$kmLibDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        run: ./build.ps1 -Task install-wdk
 
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
 
-      - name: Run tests (default features)
-        run: cargo test --locked
-
-      - name: Run tests (ifr)
-        run: cargo test --locked --features ifr
-
-      - name: Run tests (kernel_mode)
-        run: cargo test --locked --features kernel_mode
-
-      - name: Run tests (all features)
-        run: cargo test --locked --all-features
+      - name: Run unit tests
+        shell: pwsh
+        run: ./build.ps1 -Task test
 
   examples:
     name: Build examples
@@ -124,13 +83,11 @@ jobs:
         uses: dtolnay/rust-toolchain@nightly
 
       - name: Install WDK
-        id: wdk
-        uses: ./.github/actions/install-wdk
+        shell: pwsh
+        run: ./build.ps1 -Task install-wdk
 
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
-        env:
-          WDKContentRoot: ${{ steps.wdk.outputs.wdk-content-root }}
         with:
           env-vars: WDKContentRoot
           workspaces: |
@@ -138,21 +95,9 @@ jobs:
             examples/kmdf-driver
             examples/umdf-driver
 
-      - name: Build test-app
-        working-directory: examples/test-app
-        run: cargo build --locked
-
-      - name: Build kmdf-driver
-        working-directory: examples/kmdf-driver
-        env:
-          WDKContentRoot: ${{ steps.wdk.outputs.wdk-content-root }}
-        run: cargo build --locked
-
-      - name: Build umdf-driver
-        working-directory: examples/umdf-driver
-        env:
-          WDKContentRoot: ${{ steps.wdk.outputs.wdk-content-root }}
-        run: cargo build --locked
+      - name: Build examples
+        shell: pwsh
+        run: ./build.ps1 -Task examples
 
   e2e:
     name: E2E tests
@@ -170,41 +115,9 @@ jobs:
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
 
-      - name: Locate tracing tools
+      - name: Run E2E tests
         shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-
-          $kitsBin = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
-          if (-not (Test-Path -LiteralPath $kitsBin -PathType Container)) {
-            throw "Expected Windows SDK bin directory at '$kitsBin'."
-          }
-
-          $toolsDir = Get-ChildItem -LiteralPath $kitsBin -Directory -Filter '10.*' |
-            ForEach-Object {
-              if ($_.Name -match '(\d+\.\d+\.\d+\.\d+)') {
-                $arm64Dir = Join-Path $_.FullName 'arm64'
-                if ((Test-Path -LiteralPath (Join-Path $arm64Dir 'tracepdb.exe') -PathType Leaf) -and
-                    (Test-Path -LiteralPath (Join-Path $arm64Dir 'tracefmt.exe') -PathType Leaf)) {
-                  [pscustomobject]@{ Path = $arm64Dir; Version = [version]$Matches[1] }
-                }
-              }
-            } |
-            Sort-Object Version -Descending |
-            Select-Object -First 1 -ExpandProperty Path
-
-          if (-not $toolsDir) {
-            throw "Unable to locate tracepdb.exe and tracefmt.exe under '$kitsBin'."
-          }
-
-          Write-Host "Using tracing tools from: $toolsDir"
-          "WDK_BIN_PATH=$toolsDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-
-      - name: Run tests
-        env:
-          WPP_E2E_TOOLCHAIN: nightly
-          WPP_E2E_KEEP_ARTIFACTS: "1"
-        run: cargo test --locked -p wpp --test e2e -- --ignored --nocapture
+        run: ./build.ps1 -Task e2e-test
 
       - name: Collect trace artifacts on failure
         if: failure()
