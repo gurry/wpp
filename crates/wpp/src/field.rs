@@ -3,7 +3,7 @@
 
 //! Trait implemented by types that can be serialized into ETW event data.
 
-use alloc::ffi::CString;
+use alloc::{boxed::Box, ffi::CString, rc::Rc, sync::Arc};
 use core::ffi::CStr;
 
 use crate::GUID;
@@ -38,6 +38,36 @@ impl<T: WppField + ?Sized> WppField for &T {
     }
 }
 
+impl<T: WppField + ?Sized> WppField for Box<T> {
+    const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
+    const TYPE_NAME: &'static str = T::TYPE_NAME;
+
+    #[inline]
+    fn as_bytes(&self) -> &[u8] {
+        T::as_bytes(self)
+    }
+}
+
+impl<T: WppField + ?Sized> WppField for Rc<T> {
+    const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
+    const TYPE_NAME: &'static str = T::TYPE_NAME;
+
+    #[inline]
+    fn as_bytes(&self) -> &[u8] {
+        T::as_bytes(self)
+    }
+}
+
+impl<T: WppField + ?Sized> WppField for Arc<T> {
+    const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
+    const TYPE_NAME: &'static str = T::TYPE_NAME;
+
+    #[inline]
+    fn as_bytes(&self) -> &[u8] {
+        T::as_bytes(self)
+    }
+}
+
 macro_rules! impl_wpp_field {
     ($($ty:ty => ($name:literal, $format_spec:literal)),* $(,)?) => {
         $(
@@ -59,9 +89,20 @@ macro_rules! impl_wpp_field {
     };
 }
 
+// This macro implements the WppField trait for primitive types with their
+// corresponding type names and format specifiers derived from defaultwpp.ini.
+// There are a few differences from the actual defaultwpp.ini definitions:
+//  1. The u8 type uses the !u! format specifier instead of !c! to display it as
+//     an unsigned decimal value rather than a character.
+//  2. The i8 type uses the !u! format specifier to display it as an unsigned
+//     decimal value because there is no equivalent signed 8-bit format
+//     specifier that works with all decoders. The !hhd! format specifier works
+//     only with UCRT-based decoders, including modern versions of tracefmt,
+//     TDH, TraceView, !wmitrace, and !wdfkd, but not with legacy msvcrt-linked
+//     decoders such as rcdrkd.
 impl_wpp_field! {
-    i8    => ("ItemChar", "!c!"),
-    u8    => ("ItemUChar", "!c!"),
+    i8    => ("ItemChar", "!u!"),
+    u8    => ("ItemUChar", "!u!"),
     i16   => ("ItemShort", "!hd!"),
     u16   => ("ItemShort", "!hu!"),
     i32   => ("ItemLong", "!ld!"),
@@ -72,7 +113,6 @@ impl_wpp_field! {
     bool  => ("ItemListByte(false,true)", "!s!"),
     usize => ("ItemULongLong", "!I64u!"), // TODO: on 32 bit machines, this will be 4 bytes, handle it accordingly
     isize => ("ItemLongLong", "!I64d!"),
-    // &[i8] => ("ItemListByte", "!s!"),
 }
 
 impl WppField for CStr {

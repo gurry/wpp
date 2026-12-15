@@ -6,7 +6,11 @@
 #![feature(codeview_annotation)]
 #![feature(core_os)]
 
-use std::ffi::CString;
+use std::{
+    ffi::{CStr, CString},
+    rc::Rc,
+    sync::Arc,
+};
 
 use ProviderA::Keyword::*;
 use ProviderB::Keyword::*;
@@ -125,8 +129,7 @@ fn main() {
         ""
     );
 
-    // Signed and unsigned literals (ASCII chars for i8/u8 which format with
-    // !c!).
+    // Signed and unsigned literals, including byte values rendered as decimals.
     trace!(
         Info,
         Literals,
@@ -141,7 +144,7 @@ fn main() {
         Info,
         Literals,
         "Unsigned literals: u8={}, u16={}, u32={}, u64={}, usize={}",
-        b'Z',
+        130_u8,
         60_000_u16,
         4_000_000_000_u32,
         18_000_000_000_000_000_000_u64,
@@ -154,7 +157,7 @@ fn main() {
     let v3: i32 = -320_000;
     let v4: i64 = -64_000_000_000;
     let v5: isize = -42;
-    let u1: u8 = b'Y';
+    let u1: u8 = 255;
     let u2: u16 = 60_000;
     let u3: u32 = 4_000_000_000;
     let u4: u64 = 18_000_000_000_000_000_000;
@@ -182,6 +185,29 @@ fn main() {
         u4,
         u5,
         custom_field
+    );
+
+    // Trace CStr, owned String, and borrowed &str alongside smart-pointer
+    // fields.
+    let boxed = Box::new(42_u32);
+    let boxed_text = Box::<CStr>::from(c"boxed");
+    trace!(
+        Info,
+        Variables, "Box fields: value={}, text={}", &boxed, &boxed_text
+    );
+
+    let shared = Rc::new(-42_i32);
+    let shared_text = String::from("rc-shared");
+    trace!(
+        Info,
+        Variables, "Rc fields: value={}, text={}", &shared, shared_text
+    );
+
+    let atomic_shared = Arc::new(SampleByteState::Ready);
+    let atomic_shared_text: &str = "arc-shared";
+    trace!(
+        Info,
+        Variables, "Arc fields: state={}, text={}", &atomic_shared, atomic_shared_text
     );
 
     // Custom derived enum fields.

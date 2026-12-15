@@ -326,6 +326,8 @@ impl<'a> EtwSession<'a> {
             .arg(tmf_dir)
             .arg("-o")
             .arg(&txt_path)
+            .arg("-cp")
+            .arg("utf8")
             .arg("-nosummary");
 
         let output = run_checked(&mut tracefmt, "tracefmt.exe");
@@ -406,20 +408,24 @@ fn expected_primary_info_and_above(pid: u32) -> Vec<String> {
              cstr=c-lit, cstring=c-owned, str=str-slice, owned=owned-str, empty=[<NULL>]",
         ),
         String::from(
-            "[ProviderA]Signed literals: i8=A, i16=-1600, i32=-320000, i64=-64000000000, isize=-42",
+            "[ProviderA]Signed literals: i8=65, i16=-1600, i32=-320000, i64=-64000000000, \
+             isize=-42",
         ),
         String::from(
-            "[ProviderA]Unsigned literals: u8=Z, u16=60000, u32=4000000000, \
+            "[ProviderA]Unsigned literals: u8=130, u16=60000, u32=4000000000, \
              u64=18000000000000000000, usize=40960",
         ),
         String::from(
-            "[ProviderA]Signed variables and ref: v1=B, v2=-1600, v3=-320000, v4=-64000000000, \
+            "[ProviderA]Signed variables and ref: v1=66, v2=-1600, v3=-320000, v4=-64000000000, \
              v5=-42, ref_v3=-320000",
         ),
         String::from(
-            "[ProviderA]Unsigned variables and custom: u1=Y, u2=60000, u3=4000000000, \
+            "[ProviderA]Unsigned variables and custom: u1=255, u2=60000, u3=4000000000, \
              u4=18000000000000000000, u5=40960, custom=0xdeadbeef",
         ),
+        String::from("[ProviderA]Box fields: value=42, text=boxed"),
+        String::from("[ProviderA]Rc fields: value=-42, text=rc-shared"),
+        String::from("[ProviderA]Arc fields: state=0x00000002(Ready), text=arc-shared"),
         String::from(
             "[ProviderA]Custom enums: byte=0x00000002(Ready), short=0x0000000a(Warning), \
              long=0x00000002(Recovering), implicit=0x00000002(Ready), mixed=0x0000000b(Failed)",
@@ -553,7 +559,6 @@ fn verify_pdb_annotations_for_profile(profile: BuildProfile) {
         "FLAGS=Generics",
         "FLAGS=Extra",
         "FUNC=",
-        "ItemChar",
         "ItemUChar",
         "ItemShort",
         "ItemLong",
@@ -565,6 +570,11 @@ fn verify_pdb_annotations_for_profile(profile: BuildProfile) {
         "ItemListShort(Unknown,Warning=10,Failed=100)",
         "ItemListLong(Offline,Online,Recovering)",
         "ItemListShort(Unknown,Warning=10,Failed)",
+        "Signed literals: i8=%10!u!, i16=%11!hd!",
+        "Unsigned literals: u8=%10!u!, u16=%11!hu!",
+        "Box fields: value=%10!lu!, text=%11!s!",
+        "Rc fields: value=%10!ld!, text=%11!s!",
+        "Arc fields: state=%10!s!, text=%11!s!",
     ] {
         assert!(
             combined_tmf.contains(expected),
@@ -877,6 +887,8 @@ fn parse_tracefmt_line(line: &str) -> Result<ParsedTraceLine, String> {
 }
 
 fn parse_decoded_traces(decoded: &str, expected_pid: u32) -> Vec<String> {
+    // `tracefmt -cp utf8` writes a leading UTF-8 BOM.
+    let decoded = decoded.strip_prefix('\u{feff}').unwrap_or(decoded);
     let mut lines = Vec::new();
     for raw in decoded.lines() {
         let trimmed = raw.trim_end_matches('\r');
@@ -919,6 +931,14 @@ fn assert_no_decode_errors_rejects_missing_format_info() {
         "[0]0064.0001::12/02/2026-07:08:32.717 No Format Information found for GUID",
         "test",
     );
+}
+
+#[test]
+fn parse_decoded_traces_strips_leading_utf8_bom() {
+    let decoded =
+        "\u{feff}[1]0F38.1B8C::12/11/2026-05:10:25.827 [ProviderA]E2E app started, pid=3896\r\n";
+    let lines = parse_decoded_traces(decoded, 0x0F38);
+    assert_eq!(lines, vec!["[ProviderA]E2E app started, pid=3896"]);
 }
 
 #[test]

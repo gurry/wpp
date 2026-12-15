@@ -55,13 +55,21 @@ jobs:
         env:
           WDKContentRoot: ${{ steps.wdk.outputs.wdk-content-root }}
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           cargo clippy --locked --workspace --all-targets -- -D warnings
           cargo clippy --locked --workspace --all-targets --features ifr -- -D warnings
           cargo clippy --locked --workspace --all-targets --features kernel_mode -- -D warnings
           cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-          cargo clippy --locked --manifest-path examples/kmdf-driver/Cargo.toml --all-targets --all-features -- -D warnings
-          cargo clippy --locked --manifest-path examples/umdf-driver/Cargo.toml --all-targets --all-features -- -D warnings
-          cargo clippy --locked --manifest-path examples/test-app/Cargo.toml --all-targets --all-features -- -D warnings
+
+          cd examples\kmdf-driver && cargo clippy --locked --all-targets --all-features -- -D warnings
+          cd ..\..
+
+          cd examples\umdf-driver && cargo clippy --locked --all-targets --all-features -- -D warnings
+          cd ..\..
+
+          cd examples\test-app && cargo clippy --locked --all-targets --all-features -- -D warnings
+          cd ..\..
+
           cargo clippy --locked --manifest-path crates/wpp/tests/fixtures/test-app/Cargo.toml --all-targets --all-features -- -D warnings
 
   test:

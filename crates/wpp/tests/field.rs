@@ -1,7 +1,11 @@
 // Copyright (c) Microsoft Corporation
 // License: MIT OR Apache-2.0
 
-use std::ffi::CString;
+use std::{
+    ffi::{CStr, CString},
+    rc::Rc,
+    sync::Arc,
+};
 
 use wpp::{IntoWppField, WppField};
 
@@ -64,6 +68,48 @@ fn references_borrow_field_bytes_not_pointer_bytes() {
         <&&CustomField as WppField>::FORMAT_SPEC,
         CustomField::FORMAT_SPEC
     );
+}
+
+fn assert_smart_pointer_encoding<Pointer, Pointee>(field: Pointer, expected: &[u8])
+where
+    Pointer: WppField + AsRef<Pointee>,
+    Pointee: WppField + ?Sized,
+{
+    let pointee_bytes = field.as_ref().as_bytes().as_ptr();
+    let borrowed: &Pointer = (&field).into_wpp_field();
+
+    assert_eq!(borrowed.as_bytes(), expected);
+    assert_eq!(borrowed.as_bytes().as_ptr(), pointee_bytes);
+    assert_eq!(Pointer::TYPE_NAME, Pointee::TYPE_NAME);
+    assert_eq!(Pointer::FORMAT_SPEC, Pointee::FORMAT_SPEC);
+
+    let owned: Pointer = field.into_wpp_field();
+    assert_eq!(owned.as_bytes(), expected);
+    assert_eq!(owned.as_bytes().as_ptr(), pointee_bytes);
+}
+
+#[test]
+fn smart_pointers_forward_non_copy_fields_without_copying() {
+    let bytes = 42_u32.to_ne_bytes();
+    assert_smart_pointer_encoding(Box::new(CustomField(bytes)), &bytes);
+    assert_smart_pointer_encoding(Rc::new(CustomField(bytes)), &bytes);
+    assert_smart_pointer_encoding(Arc::new(CustomField(bytes)), &bytes);
+}
+
+#[test]
+fn smart_pointers_forward_unsized_c_string_fields() {
+    let string = c"smart pointer";
+    let bytes = string.to_bytes_with_nul();
+    assert_smart_pointer_encoding(Box::<CStr>::from(string), bytes);
+    assert_smart_pointer_encoding(Rc::<CStr>::from(string), bytes);
+    assert_smart_pointer_encoding(Arc::<CStr>::from(string), bytes);
+}
+
+#[test]
+fn nested_smart_pointers_forward_pointee_encoding() {
+    let bytes = 42_u32.to_ne_bytes();
+    let field = Box::new(Rc::new(Arc::new(CustomField(bytes))));
+    assert_smart_pointer_encoding(field, &bytes);
 }
 
 #[test]

@@ -388,9 +388,7 @@ fn parse_format(fmt_string_token: &LitStr) -> Result<(Vec<String>, usize)> {
 
                 placeholder_count += 1;
 
-                segments.push(out);
-
-                out = String::new();
+                segments.push(std::mem::take(&mut out));
             }
             '}' => {
                 if chars.peek() == Some(&'}') {
