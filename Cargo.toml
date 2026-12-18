@@ -6,7 +6,7 @@ exclude = [
     "examples/kmdf-driver",
     "examples/umdf-driver",
     "examples/test-app",
-    "crates/wpp/tests/fixtures/test-app",
+    "crates/wpp/tests/e2e/test-app",
 ]
 resolver = "3"
 

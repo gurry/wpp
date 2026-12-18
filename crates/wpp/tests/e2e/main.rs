@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation
 // License: MIT OR Apache-2.0
 
-//! End-to-end WPP tracing tests backed by `tests/fixtures/test-app`.
+//! End-to-end WPP tracing tests backed by `tests/e2e/test-app`.
 //!
 //! These tests build the standalone nightly fixture crate, extract `.tmf` and
 //! `.mof` artifacts from its PDB with `tracepdb.exe`, capture live ETW traces
@@ -11,13 +11,11 @@
 //! Run from an Administrator or `Performance Log Users` shell with:
 //!
 //! ```text
-//! cargo test -p wpp --test e2e -- --ignored --nocapture
+//! cargo +nightly test -p wpp --test e2e -- --ignored --nocapture
 //! ```
 //!
 //! Optional environment variables:
 //! - `WDK_BIN_PATH`: Directory containing `tracepdb.exe` and `tracefmt.exe`.
-//! - `WPP_E2E_TOOLCHAIN`: Rustup toolchain used to build `test-app` (default:
-//!   `nightly`).
 //! - `WPP_E2E_KEEP_ARTIFACTS`: Set to `1` to keep per-test `.etl`/`.txt` temp
 //!   directories.
 
@@ -113,7 +111,7 @@ fn tools() -> &'static ToolPaths {
 fn fixture_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
-        .join("fixtures")
+        .join("e2e")
         .join("test-app")
 }
 
@@ -140,13 +138,12 @@ fn built_fixture(profile: BuildProfile) -> &'static BuiltFixture {
 }
 
 fn build_and_extract_tmf(profile: BuildProfile) -> BuiltFixture {
-    let toolchain = env::var("WPP_E2E_TOOLCHAIN").unwrap_or_else(|_| String::from("nightly"));
     let manifest_path = fixture_dir().join("Cargo.toml");
     let target_dir = fixture_target_dir();
 
     let mut cargo = Command::new("cargo");
     cargo
-        .arg(format!("+{toolchain}"))
+        .arg("+nightly")
         .arg("build")
         .arg("--locked")
         .arg("--manifest-path")

@@ -152,48 +152,6 @@ mod tests {
     use super::generate;
 
     #[test]
-    fn derives_contiguous_byte_enum() {
-        let output = generate(syn::parse_quote! {
-            #[repr(u8)]
-            enum State { Unknown, Starting, Ready }
-        })
-        .unwrap()
-        .to_string();
-
-        assert!(output.contains("impl :: wpp :: WppField for State"));
-        assert!(output.contains("size_of :: < u8 >"));
-        assert!(output.contains("ItemListByte(Unknown,Starting,Ready)"));
-    }
-
-    #[test]
-    fn derives_sparse_short_enum() {
-        let output = generate(syn::parse_quote! {
-            #[repr(u16)]
-            enum State { Unknown = 0, Warning = 10, Failed = 100 }
-        })
-        .unwrap()
-        .to_string();
-
-        assert!(output.contains("impl :: wpp :: WppField for State"));
-        assert!(output.contains("size_of :: < u16 >"));
-        assert!(output.contains("ItemListShort(Unknown,Warning=10,Failed=100)"));
-    }
-
-    #[test]
-    fn derives_long_enum() {
-        let output = generate(syn::parse_quote! {
-            #[repr(u32)]
-            enum State { Offline, Online, Recovering }
-        })
-        .unwrap()
-        .to_string();
-
-        assert!(output.contains("impl :: wpp :: WppField for State"));
-        assert!(output.contains("size_of :: < u32 >"));
-        assert!(output.contains("ItemListLong(Offline,Online,Recovering)"));
-    }
-
-    #[test]
     fn rejects_payload_variant() {
         assert!(
             generate(syn::parse_quote! {

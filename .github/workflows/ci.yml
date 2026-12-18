@@ -51,21 +51,37 @@ jobs:
         run: ./build.ps1 -Task clippy -WdkType Nuget -WdkVersion $env:WDK_VERSION
 
   test:
-    name: Unit tests
+    name: Unit tests (${{ matrix.toolchain }})
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - task: test
+            toolchain: nightly
+          - task: test-stable
+            toolchain: stable
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install stable Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ matrix.toolchain }}
 
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
 
-      - name: Run unit tests
+      - name: Install cargo-expand
+        if: matrix.toolchain == 'nightly'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-expand@1.0.130
+
+      - name: Run tests
         shell: pwsh
-        run: ./build.ps1 -Task test -WdkType Nuget -WdkVersion $env:WDK_VERSION
+        run: ./build.ps1 -Task ${{ matrix.task }} -WdkType Nuget -WdkVersion $env:WDK_VERSION
 
   examples:
     name: Build examples
@@ -97,11 +113,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install stable Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
       - name: Install nightly Rust toolchain
-        run: rustup toolchain install nightly --profile minimal --no-self-update
+        uses: dtolnay/rust-toolchain@nightly
 
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2

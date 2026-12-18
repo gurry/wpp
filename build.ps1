@@ -8,13 +8,17 @@
 
 .PARAMETER Task
     One or more tasks to run:
-      - all         : Runs fmtcheck, clippy, test, examples and e2e-test. This is the default if no args are provided
+      - all-checks  : Runs fmtcheck, clippy, test, test-stable, examples and e2e-test (default)
       - fmtcheck    : Runs `cargo fmt -- --check` to check formatting
       - fmt         : Runs `cargo fmt` to format code
       - clippy      : Runs clippy with -D warnings across all feature combinations
-      - test        : Runs unit tests across all feature combinations
+      - test        : Runs unit and macro expansion tests across all feature combinations
+      - test-stable : Runs unit tests across all feature combinations on stable
+      - macrotest-refresh : Regenerates macro expansion snapshots across all feature combinations
       - examples    : Builds examples
       - e2e-test    : Runs end-to-end tracing tests (requires Admin privileges)
+
+    All tasks use nightly except for test-stable.
 
 .PARAMETER WdkType
     Type of WDK to use. Possible values: 'System' and 'Nuget'.
@@ -36,7 +40,7 @@
     to be used with -WdkType System.
 
 .EXAMPLE
-    Run all tasks using system WDK:
+    Run all checks using system WDK:
 
     ./build.ps1
 
@@ -54,8 +58,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('all', 'fmtcheck', 'fmt', 'clippy', 'test', 'examples', 'e2e-test')]
-    [string[]]$Task = @('all'),
+    [ValidateSet('all-checks', 'fmtcheck', 'fmt', 'clippy', 'test', 'test-stable', 'macrotest-refresh', 'examples', 'e2e-test')]
+    [string[]]$Task = @('all-checks'),
 
     [ValidateSet('System', 'Nuget')]
     [string]$WdkType = 'System',
@@ -77,7 +81,7 @@ $NonWorkspaceDirs = @(
     'examples/kmdf-driver'
     'examples/umdf-driver'
     'examples/test-app'
-    'crates/wpp/tests/fixtures/test-app'
+    'crates/wpp/tests/e2e/test-app'
 )
 
 $FeatureArgs = @(
@@ -350,9 +354,11 @@ function Invoke-Clippy {
 function Invoke-Test {
     param(
         [Parameter(Mandatory)]
-        [string]$WdkContentRoot
+        [string]$WdkContentRoot,
+        [switch]$Stable
     )
 
+    $channel = if ($Stable) { '+stable' } else { '+nightly' }
     $wdkLibDir = Get-WdkLibDirs $WdkContentRoot | Select-Object -First 1
     if (-not $wdkLibDir) {
         throw "Unable to locate WDK Lib directory under $(Join-Path $WdkContentRoot 'Lib')"
@@ -370,9 +376,20 @@ function Invoke-Test {
     # Using CARGO_ENCODED_RUSTFLAGS so paths with spaces (e.g. Program Files) work and
     # flags do not leak into examples, which rely on .cargo/config.toml based rustflags
     $encodedRustflags = @('-L', "native=$umLibDir", '-L', "native=$kmLibDir") -join [char]0x1F
-    Invoke-WithEnv @{ CARGO_ENCODED_RUSTFLAGS = $encodedRustflags } {
+    Invoke-WithEnv @{
+        CARGO_ENCODED_RUSTFLAGS = $encodedRustflags
+        MACROTEST = $null  # Make sure macrotest does not inadvertently refresh snapshots during test runs
+    } {
         foreach ($features in $FeatureArgs) {
-            Invoke-Cmd 'cargo' (@('+stable', 'test', '--locked') + $features)
+            Invoke-Cmd 'cargo' (@($channel, 'test', '--locked') + $features)
+        }
+    }
+}
+
+function Invoke-MacrotestRefresh {
+    Invoke-WithEnv @{ MACROTEST = 'overwrite' } {
+        foreach ($features in $FeatureArgs) {
+            Invoke-Cmd 'cargo' (@('+nightly', 'test', '--locked', '-p', 'wpp', '--test', 'macrotest') + $features)
         }
     }
 }
@@ -415,13 +432,13 @@ function Test-IsAdmin {
 
 # Runs end-to-end tests
 function Invoke-E2eTest {
-    Invoke-Cmd 'cargo' @('+stable', 'test', '--locked', '-p', 'wpp', '--test', 'e2e', '--', '--ignored', '--nocapture')
+    Invoke-Cmd 'cargo' @('+nightly', 'test', '--locked', '-p', 'wpp', '--test', 'e2e', '--', '--ignored', '--nocapture')
 }
 
 $tasksToRun = [ordered]@{}
 foreach ($t in $Task) {
-    $items = if ($t -eq 'all') {
-        @('fmtcheck', 'clippy', 'test', 'examples', 'e2e-test')
+    $items = if ($t -eq 'all-checks') {
+        @('fmtcheck', 'clippy', 'test', 'test-stable', 'examples', 'e2e-test')
     } else {
         @($t)
     }
@@ -434,7 +451,11 @@ if (('e2e-test' -in $tasksToRun.Keys) -and -not (Test-IsAdmin)) {
     throw "The 'e2e-test' task requires admin privileges. Re-run from an elevated terminal"
 }
 
-if (('clippy' -in $tasksToRun.Keys) -or ('test' -in $tasksToRun.Keys) -or ('examples' -in $tasksToRun.Keys)) {
+if (($tasksToRun.Keys | Where-Object { $_ -in 'test', 'macrotest-refresh' }) -and -not (Get-Command cargo-expand -ErrorAction SilentlyContinue)) {
+    throw "Macrotest-related tasks require 'cargo-expand'. Install it with 'cargo install --locked --version 1.0.130 cargo-expand'"
+}
+
+if ($tasksToRun.Keys | Where-Object { $_ -in 'clippy', 'test', 'test-stable', 'examples' }) {
     $wdkContentRoot = Resolve-Wdk $WdkType $WdkVersion
 }
 
@@ -447,6 +468,8 @@ try {
             'fmt'         { Invoke-Fmt }
             'clippy'      { Invoke-Clippy $wdkContentRoot }
             'test'        { Invoke-Test $wdkContentRoot }
+            'test-stable' { Invoke-Test $wdkContentRoot -Stable }
+            'macrotest-refresh' { Invoke-MacrotestRefresh }
             'examples'    { Invoke-Examples $wdkContentRoot }
             'e2e-test'    { Invoke-E2eTest }
         }
